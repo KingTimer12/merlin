@@ -1,4 +1,4 @@
-import { BookOpen, KeyRound, MessageSquare, Gauge, Smartphone, Webhook } from 'lucide-react'
+import { BookOpen, Gauge, KeyRound, MessageSquare, Send, ShieldCheck, Smartphone, Webhook } from 'lucide-react'
 import Layout from '../components/Layout'
 import { CopyButton } from '../components/ui'
 
@@ -14,7 +14,7 @@ const GROUPS = [
           ['token', 'string', 'não', 'Token próprio da instância. Gerado se omitido.'],
           ['qrcode', 'boolean', 'não', 'Inicia a conexão e gera o QR.'],
           ['number', 'string', 'não', 'Telefone com DDI (5511999999999) para pareamento por código.'],
-          ['webhook', 'string | {url}', 'não', 'URL que recebe os eventos desta instância.'],
+          ['webhook', 'string | {url, secret}', 'não', 'URL que recebe os eventos desta instância. Com webhook, a resposta traz webhookSecret (a chave HMAC) uma única vez.'],
         ],
         body: { instanceName: 'suporte-01', qrcode: true, webhook: 'https://meu-app.com/wa' },
         res: { instance: { instanceName: 'suporte-01', connectionStatus: 'connecting', number: null, webhook: 'https://meu-app.com/wa' }, hash: '4f1c…e9' },
@@ -129,6 +129,40 @@ const GROUPS = [
     ],
   },
   {
+    id: 'lotes', title: 'Envio em lote', icon: Send,
+    routes: [
+      {
+        id: 'send-batch', method: 'POST', path: '/message/sendBatch/{instance}', auth: 'instância',
+        desc: 'Cria um lote em segundo plano e responde na hora (202). O envio é espaçado, limitado por hora e por dia, pula quem pediu para sair e para sozinho se algo der errado. Só envie para quem aceitou receber: a causa principal de banimento é denúncia, e nenhum espaçamento compensa isso. A lista de exclusão vale mesmo com as proteções desligadas.',
+        params: [
+          ['consent', 'boolean', 'sim', 'Deve ser true: confirma que todos os destinatários aceitaram receber.'],
+          ['text', 'string', 'sim', 'Modelo da mensagem. Use {{variavel}} para personalizar; variável sem valor recusa o lote inteiro.'],
+          ['recipients[]', 'string | {number, vars}', 'sim', 'Números (ou objetos com vars). Duplicados e inválidos são ignorados e listados em skipped.'],
+          ['safeguards', 'boolean', 'não', 'Padrão true: pausas, limites por hora/dia, aquecimento e parada após falhas. Com false, exige acknowledgeRisk.'],
+          ['acknowledgeRisk', 'boolean', 'com safeguards: false', 'Deve ser true: você assume a responsabilidade por restrição ou banimento do número.'],
+          ['delayMs', 'number', 'não', 'Intervalo fixo entre mensagens (ms, até 60000) quando safeguards é false. Padrão 0.'],
+        ],
+        body: { consent: true, text: 'Oi {{nome}}, seu pedido saiu para entrega.', recipients: [{ number: '5511999999999', vars: { nome: 'Ana' } }, { number: '5511988887777', vars: { nome: 'Bruno' } }] },
+        res: { batch: { id: 'b1c2…', status: 'running', counts: { total: 2, pending: 2, sent: 0, failed: 0, skipped: 0 } }, skipped: [], warnings: [], estimateSeconds: [8, 20] },
+      },
+      {
+        id: 'batch-get', method: 'GET', path: '/message/batch/{instance}/{id}', auth: 'instância',
+        desc: 'Estado do lote e resultado de cada destinatário (pending, sent, failed, skipped). Status: running, waiting (limite ou pausa, retoma sozinho), completed, cancelled, halted (parou por segurança; veja reason).',
+        res: { id: 'b1c2…', status: 'halted', reason: 'daily limit reached (30 messages per 24h)', counts: { total: 50, pending: 20, sent: 30, failed: 0, skipped: 0 }, recipients: ['…'] },
+      },
+      { id: 'batch-list', method: 'GET', path: '/message/batch/{instance}', auth: 'instância', desc: 'Lotes recentes da instância, sem a lista de destinatários. Ficam em memória: um reinício apaga o histórico e não retoma lotes pendentes.', res: [{ id: 'b1c2…', status: 'completed', counts: { total: 2, sent: 2 } }] },
+      { id: 'batch-cancel', method: 'DELETE', path: '/message/batch/{instance}/{id}', auth: 'instância', desc: 'Cancela o lote. O que já foi enviado não é desfeito; o restante vira skipped.', res: { id: 'b1c2…', status: 'running' } },
+    ],
+  },
+  {
+    id: 'contatos', title: 'Lista de exclusão', icon: ShieldCheck,
+    routes: [
+      { id: 'optout-list', method: 'GET', path: '/contacts/optout', auth: 'global', desc: 'Números que não recebem lotes. Quem responde "parar", "sair", "stop", "cancelar" ou "descadastrar" (mensagem inteira, conversa direta) entra sozinho na lista.', res: ['5511999999999'] },
+      { id: 'optout-add', method: 'POST', path: '/contacts/optout', auth: 'global', desc: 'Adiciona números à lista.', body: { numbers: ['5511999999999'] }, res: { added: 1, invalid: [] } },
+      { id: 'optout-remove', method: 'DELETE', path: '/contacts/optout/{number}', auth: 'global', desc: 'Remove um número da lista (só com o consentimento dele).', res: { removed: true } },
+    ],
+  },
+  {
     id: 'observabilidade', title: 'Observabilidade', icon: Gauge,
     routes: [
       {
@@ -204,7 +238,10 @@ export default function Docs({ authed }) {
             <h2>Autenticação</h2>
             <p>Toda requisição leva o header <code>apikey</code>. Aceita a <strong>chave global</strong> (<code>MERLIN_API_KEY</code>) ou o <strong>token da instância</strong> — este só vale nas rotas daquela instância. Dê o token, não a chave global, a cada cliente.</p>
             <Code>{`apikey: SUA_CHAVE`}</Code>
-            <p className="muted" style={{ fontSize: 14 }}>Erros seguem o formato <code>{'{ status, error, response: { message: [...] } }'}</code>: 401 sem chave válida, 404 instância inexistente, 400 instância desconectada ou corpo inválido.</p>
+            <p className="muted" style={{ fontSize: 14 }}>Erros seguem o formato <code>{'{ status, error, response: { message: [...] } }'}</code>: 401 sem chave válida, 404 instância inexistente, 400 instância desconectada ou corpo inválido, 429 limite de requisições.</p>
+            <h3 style={{ marginTop: 20 }}>Limites de requisição</h3>
+            <p>Cada chave tem seu próprio balde: a chave global e cada token de instância. Padrão de <code>600</code> req/min com rajada de <code>100</code> (<code>MERLIN_RATE_LIMIT_PER_MIN</code>, <code>MERLIN_RATE_BURST</code>; <code>0</code> desliga). Ao estourar, a resposta é <code>429</code> com o header <code>Retry-After</code> em segundos.</p>
+            <p>Tentativas com chave errada também são limitadas por endereço (<code>MERLIN_AUTH_FAIL_PER_MIN</code>, padrão 20, rajada de 10). Depois disso o endereço é bloqueado e recebe 429 até o balde encher, mesmo se enviar a chave certa. Atrás de proxy reverso o endereço visto é o do proxy.</p>
           </section>
 
           <section id="rapido" className="card endpoint">
@@ -252,6 +289,18 @@ export default function Docs({ authed }) {
                   <tr key={e}><td className="mono gold">{e}</td><td>{w}</td><td><code>{JSON.stringify(d)}</code></td></tr>
                 ))}</tbody>
               </table>
+              <h3 style={{ marginTop: 20 }}>Assinatura HMAC</h3>
+              <p>Quando há uma chave, cada entrega leva <code>X-Merlin-Timestamp</code> (segundos) e <code>X-Merlin-Signature: sha256=…</code>, o HMAC-SHA256 de <code>{'"{timestamp}.{corpo bruto}"'}</code>. A chave é a da instância (<code>webhook.secret</code> ou gerada na criação) ou a global <code>MERLIN_WEBHOOK_SECRET</code>. Sem nenhuma chave configurada, a entrega vai sem assinatura.</p>
+              <Code>{`import { createHmac, timingSafeEqual } from 'node:crypto'
+
+// rawBody: Buffer do corpo, ANTES de fazer JSON.parse
+function valid(rawBody, headers, secret) {
+  const ts = headers['x-merlin-timestamp']
+  if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false // anti-replay
+  const expected = 'sha256=' + createHmac('sha256', secret).update(ts + '.').update(rawBody).digest('hex')
+  const got = headers['x-merlin-signature'] ?? ''
+  return got.length === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected))
+}`}</Code>
               <p className="muted" style={{ fontSize: 14 }}>Entrega assíncrona com fila de 65 536 eventos; se ela lotar, eventos são descartados (contados em <code>webhooksDropped</code>) para nunca travar o WhatsApp. Responda 2xx rápido e processe em segundo plano.</p>
             </div>
           </section>

@@ -1,9 +1,10 @@
 import { Link, router, usePage } from '@inertiajs/react'
-import { BookOpen, LayoutDashboard, LogIn, LogOut, MessagesSquare, ScrollText } from 'lucide-react'
+import { BookOpen, LayoutDashboard, LogIn, LogOut, MessagesSquare, ScrollText, Send } from 'lucide-react'
 import { motion, MotionConfig } from 'motion/react'
 
 const NAV = [
   { href: '/', label: 'Painel', icon: LayoutDashboard },
+  { href: '/batches', label: 'Lotes', icon: Send },
   { href: '/logs', label: 'Logs', icon: ScrollText },
   { href: '/docs', label: 'Documentação', icon: BookOpen },
 ]
