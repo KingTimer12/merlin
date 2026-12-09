@@ -45,7 +45,8 @@ impl Webhooks {
                     match http.post(&*url).json(&ev).send().await.and_then(|r| r.error_for_status()) {
                         Ok(_) => tel.c.webhooks_ok.fetch_add(1, Relaxed),
                         Err(e) => {
-                            log::warn!("webhook {url} failed: {e}");
+                            // no userinfo/path/query (may hold secrets) in logs
+                            log::warn!("webhook {} failed: {}", origin(&url), e.without_url());
                             tel.c.webhooks_failed.fetch_add(1, Relaxed)
                         }
                     };
@@ -67,4 +68,11 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// `scheme://host[:port]` of a URL, dropping userinfo, path and query.
+fn origin(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|u| format!("{}://{}", u.scheme(), u.host_str().unwrap_or("?")))
+        .unwrap_or_else(|_| "<invalid url>".into())
 }

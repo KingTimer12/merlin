@@ -125,9 +125,16 @@ impl Manager {
         if self.inner.instances.contains_key(name.as_str()) {
             return Err(WaError::AlreadyExists);
         }
+        let token = match token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+            Some(t) if t.len() < 16 => {
+                return Err(WaError::BadRequest("token must be at least 16 chars".into()));
+            }
+            Some(t) => t,
+            None => uuid::Uuid::new_v4().simple().to_string(),
+        };
         let meta = InstanceMeta {
             instance_name: name,
-            token: token.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
+            token,
             number: number.map(|n| digits(&n)).filter(|n| !n.is_empty()),
             webhook,
         };

@@ -61,6 +61,9 @@ pub fn authorized(req: &HttpRequest, st: &AppState, instance: Option<&str>) -> b
     else {
         return false;
     };
+    if key.is_empty() {
+        return false;
+    }
     if ct_eq(key.as_bytes(), st.api_key.as_bytes()) {
         return true;
     }
