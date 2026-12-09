@@ -6,7 +6,7 @@
 //! - Asset version mismatch on GET: `409` + `X-Inertia-Location` to force a reload.
 //! - Partial reloads: `X-Inertia-Partial-Data` / `X-Inertia-Partial-Component`.
 
-use ntex::http::{header, StatusCode};
+use ntex::http::{StatusCode, header};
 use ntex::web::{HttpRequest, HttpResponse};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -40,7 +40,11 @@ impl Inertia {
              <script type=\"module\" src=\"/assets/app.js?v={version}\" defer></script>\
              </head><body><div id=\"app\" data-page=\""
         );
-        Self { version: version.into(), head: head.into(), tail: "\"></div></body></html>".into() }
+        Self {
+            version: version.into(),
+            head: head.into(),
+            tail: "\"></div></body></html>".into(),
+        }
     }
 
     pub fn render(&self, req: &HttpRequest, component: &str, props: Value) -> HttpResponse {
@@ -88,7 +92,9 @@ impl Inertia {
 
     /// Inertia redirect: 303 so PUT/PATCH/DELETE turn into GET.
     pub fn redirect(to: &str) -> HttpResponse {
-        HttpResponse::builder(StatusCode::SEE_OTHER).header(header::LOCATION, to).build()
+        HttpResponse::builder(StatusCode::SEE_OTHER)
+            .header(header::LOCATION, to)
+            .build()
     }
 }
 
@@ -97,7 +103,10 @@ fn partial(h: &ntex::http::HeaderMap, component: &str, props: Value) -> Value {
         .get("x-inertia-partial-component")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|c| c == component);
-    let Some(only) = h.get("x-inertia-partial-data").and_then(|v| v.to_str().ok()) else {
+    let Some(only) = h
+        .get("x-inertia-partial-data")
+        .and_then(|v| v.to_str().ok())
+    else {
         return props;
     };
     if !same {
@@ -106,7 +115,11 @@ fn partial(h: &ntex::http::HeaderMap, component: &str, props: Value) -> Value {
     match props {
         Value::Object(map) => {
             let keys: Vec<&str> = only.split(',').map(str::trim).collect();
-            Value::Object(map.into_iter().filter(|(k, _)| keys.contains(&k.as_str())).collect::<Map<_, _>>())
+            Value::Object(
+                map.into_iter()
+                    .filter(|(k, _)| keys.contains(&k.as_str()))
+                    .collect::<Map<_, _>>(),
+            )
         }
         other => other,
     }

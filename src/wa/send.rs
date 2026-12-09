@@ -26,8 +26,10 @@ pub struct ReactionTarget {
 impl Manager {
     pub async fn send_text(&self, name: &str, to: &str, text: String) -> Result<Value, WaError> {
         let request = json!({ "number": to, "text": &text });
-        self.send_with(name, to, "text", request, |c, j| async move { c.send_text(j, text).await })
-            .await
+        self.send_with(name, to, "text", request, |c, j| async move {
+            c.send_text(j, text).await
+        })
+        .await
     }
 
     /// Send any prebuilt protobuf message (buttons, list, location, contact…).
@@ -39,8 +41,10 @@ impl Manager {
         request: Value,
         msg: wa::Message,
     ) -> Result<Value, WaError> {
-        self.send_with(name, to, kind, request, |c, j| async move { c.send_message(j, msg).await })
-            .await
+        self.send_with(name, to, kind, request, |c, j| async move {
+            c.send_message(j, msg).await
+        })
+        .await
     }
 
     pub async fn send_poll(
@@ -54,7 +58,10 @@ impl Manager {
     ) -> Result<Value, WaError> {
         self.send_with(name, to, "poll", request, move |c, j| async move {
             // Only keep the SendResult: the full CreatedPoll carries the poll secret.
-            c.polls().create(j, &question, &options, selectable).await.map(|p| p.into_parts().0)
+            c.polls()
+                .create(j, &question, &options, selectable)
+                .await
+                .map(|p| p.into_parts().0)
         })
         .await
     }

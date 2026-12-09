@@ -5,8 +5,8 @@ use super::instance::Instance;
 use crate::telemetry::LogEntry;
 use crate::webhook::{WebhookEvent, now_ms};
 use serde_json::{Value, json};
-use whatsapp_rust::prelude::*;
 use std::sync::atomic::Ordering::Relaxed;
+use whatsapp_rust::prelude::*;
 
 impl Manager {
     pub(super) fn emit(&self, inst: &Instance, event: &'static str, data: Value) {

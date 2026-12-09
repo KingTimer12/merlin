@@ -32,7 +32,10 @@ mod tests {
 
     #[test]
     fn number_to_user_jid() {
-        assert_eq!(to_jid("+55 (11) 99999-9999").unwrap().to_string(), "5511999999999@s.whatsapp.net");
+        assert_eq!(
+            to_jid("+55 (11) 99999-9999").unwrap().to_string(),
+            "5511999999999@s.whatsapp.net"
+        );
     }
 
     #[test]
@@ -42,6 +45,9 @@ mod tests {
 
     #[test]
     fn full_jid_passthrough() {
-        assert_eq!(to_jid("120363000000000000@g.us").unwrap().to_string(), "120363000000000000@g.us");
+        assert_eq!(
+            to_jid("120363000000000000@g.us").unwrap().to_string(),
+            "120363000000000000@g.us"
+        );
     }
 }

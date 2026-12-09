@@ -7,8 +7,8 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod config;
-mod telemetry;
 mod http;
+mod telemetry;
 mod wa;
 mod webhook;
 
@@ -39,7 +39,8 @@ fn main() -> std::io::Result<()> {
         .build()?;
     let tel = std::sync::Arc::new(telemetry::Telemetry::new());
     tel.spawn_sampler(wa_rt.handle());
-    let webhooks = webhook::Webhooks::start(wa_rt.handle(), cfg.wa_threads * 2, 65_536, tel.clone());
+    let webhooks =
+        webhook::Webhooks::start(wa_rt.handle(), cfg.wa_threads * 2, 65_536, tel.clone());
     let manager = wa::Manager::new(
         wa_rt.handle().clone(),
         cfg.data_dir.clone(),
@@ -51,7 +52,11 @@ fn main() -> std::io::Result<()> {
 
     let dir = http::dashboard::assets_dir();
     let assets = http::dashboard::Assets::load(&dir);
-    let version = if cfg.asset_version.is_empty() { assets.content_version() } else { cfg.asset_version.clone() };
+    let version = if cfg.asset_version.is_empty() {
+        assets.content_version()
+    } else {
+        cfg.asset_version.clone()
+    };
     log::info!("assets from {} (version {version})", dir.display());
 
     http::init(http::AppState {

@@ -138,7 +138,9 @@ impl Telemetry {
             loop {
                 tick.tick().await;
                 sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, kind);
-                let (cpu, rss) = sys.process(pid).map_or((0.0, 0), |p| (p.cpu_usage(), p.memory()));
+                let (cpu, rss) = sys
+                    .process(pid)
+                    .map_or((0.0, 0), |p| (p.cpu_usage(), p.memory()));
                 let s = Sample {
                     ts: crate::webhook::now_ms(),
                     cpu,

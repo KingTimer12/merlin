@@ -2,9 +2,9 @@
 //! The generated structs are `#[non_exhaustive]`, so every message starts from
 //! `Default` and has its fields assigned.
 
+use wa::message::{buttons_message as bm, list_message as lm};
 use whatsapp_rust::waproto::protobuf::MessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
-use wa::message::{buttons_message as bm, list_message as lm};
 
 pub struct ButtonSpec {
     pub id: String,
@@ -50,7 +50,13 @@ pub struct SectionSpec {
     pub rows: Vec<RowSpec>,
 }
 
-pub fn list(title: &str, body: &str, button: &str, footer: &str, sections: Vec<SectionSpec>) -> wa::Message {
+pub fn list(
+    title: &str,
+    body: &str,
+    button: &str,
+    footer: &str,
+    sections: Vec<SectionSpec>,
+) -> wa::Message {
     let mut l = wa::message::ListMessage::default();
     l.title = Some(title.to_owned());
     l.description = Some(body.to_owned());
@@ -109,12 +115,18 @@ pub struct ContactSpec {
 }
 
 fn vcard_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\n', "\\n").replace(',', "\\,").replace(';', r"\;")
+    s.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace(',', "\\,")
+        .replace(';', r"\;")
 }
 
 fn vcard(c: &ContactSpec) -> String {
     let digits: String = c.phone.chars().filter(char::is_ascii_digit).collect();
-    let mut v = format!("BEGIN:VCARD\nVERSION:3.0\nFN:{}\n", vcard_escape(&c.full_name));
+    let mut v = format!(
+        "BEGIN:VCARD\nVERSION:3.0\nFN:{}\n",
+        vcard_escape(&c.full_name)
+    );
     if !c.organization.is_empty() {
         v += &format!("ORG:{};\n", vcard_escape(&c.organization));
     }

@@ -64,7 +64,11 @@ impl Instance {
     pub(super) fn new(meta: InstanceMeta, global_webhook: Option<&Arc<str>>) -> Self {
         Self {
             name: meta.instance_name.as_str().into(),
-            webhook: meta.webhook.as_deref().map(Arc::from).or_else(|| global_webhook.cloned()),
+            webhook: meta
+                .webhook
+                .as_deref()
+                .map(Arc::from)
+                .or_else(|| global_webhook.cloned()),
             meta,
             state: AtomicU8::new(ConnState::Close as u8),
             qr: RwLock::new(None),

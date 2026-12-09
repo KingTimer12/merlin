@@ -2,10 +2,10 @@
 //! POSTs them with a shared, keep-alive `reqwest` client. Never blocks the
 //! WhatsApp event loop: when the queue is full the event is dropped and counted.
 
-use serde::Serialize;
-use std::sync::atomic::Ordering::Relaxed;
 use crate::telemetry::Telemetry;
+use serde::Serialize;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use tokio::sync::mpsc;
 
 #[derive(Serialize)]
@@ -25,7 +25,12 @@ pub struct Webhooks {
 }
 
 impl Webhooks {
-    pub fn start(rt: &tokio::runtime::Handle, workers: usize, capacity: usize, tel: Arc<Telemetry>) -> Self {
+    pub fn start(
+        rt: &tokio::runtime::Handle,
+        workers: usize,
+        capacity: usize,
+        tel: Arc<Telemetry>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<WebhookEvent>(capacity);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
         let http = reqwest::Client::builder()
@@ -40,9 +45,17 @@ impl Webhooks {
             let tel = tel.clone();
             rt.spawn(async move {
                 loop {
-                    let Some(ev) = rx.lock().await.recv().await else { break };
+                    let Some(ev) = rx.lock().await.recv().await else {
+                        break;
+                    };
                     let url = ev.url.clone();
-                    match http.post(&*url).json(&ev).send().await.and_then(|r| r.error_for_status()) {
+                    match http
+                        .post(&*url)
+                        .json(&ev)
+                        .send()
+                        .await
+                        .and_then(|r| r.error_for_status())
+                    {
                         Ok(_) => tel.c.webhooks_ok.fetch_add(1, Relaxed),
                         Err(e) => {
                             // no userinfo/path/query (may hold secrets) in logs

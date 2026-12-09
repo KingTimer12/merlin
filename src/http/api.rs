@@ -2,7 +2,10 @@
 
 use super::{authorized, error};
 use ntex::http::StatusCode;
-use ntex::web::{self, types::{Json, Path}, HttpRequest, HttpResponse};
+use ntex::web::{
+    self, HttpRequest, HttpResponse,
+    types::{Json, Path},
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -43,14 +46,19 @@ pub async fn create(req: HttpRequest, body: Json<CreateInstance>) -> HttpRespons
     let webhook = b.webhook.map(|w| match w {
         WebhookCfg::Url(u) | WebhookCfg::Obj { url: u } => u,
     });
-    let inst = match st.manager.create(b.instance_name, b.number.clone(), webhook, b.token).await {
+    let inst = match st
+        .manager
+        .create(b.instance_name, b.number.clone(), webhook, b.token)
+        .await
+    {
         Ok(i) => i,
         Err(e) => return e.into(),
     };
     if (b.qrcode || b.number.is_some())
-        && let Err(e) = st.manager.connect(&inst, b.number).await {
-            return e.into();
-        }
+        && let Err(e) = st.manager.connect(&inst, b.number).await
+    {
+        return e.into();
+    }
     HttpResponse::Created().json(&json!({
         "instance": inst.view(),
         "hash": inst.meta.token,
@@ -88,7 +96,10 @@ pub async fn connect(
     }
     // QR arrives asynchronously from the WA socket; give it a short window.
     for _ in 0..30 {
-        if inst.qr().is_some() || inst.pair_code().is_some() || inst.state() == crate::wa::ConnState::Open {
+        if inst.qr().is_some()
+            || inst.pair_code().is_some()
+            || inst.state() == crate::wa::ConnState::Open
+        {
             break;
         }
         ntex::time::sleep(ntex::time::Millis(100)).await;
@@ -149,11 +160,7 @@ pub struct SendText {
 }
 
 #[web::post("/message/sendText/{name}")]
-pub async fn send_text(
-    req: HttpRequest,
-    name: Path<String>,
-    body: Json<SendText>,
-) -> HttpResponse {
+pub async fn send_text(req: HttpRequest, name: Path<String>, body: Json<SendText>) -> HttpResponse {
     let st = super::st();
     guard!(req, st, Some(&name));
     let b = body.into_inner();
@@ -165,7 +172,6 @@ pub async fn send_text(
         Err(e) => e.into(),
     }
 }
-
 
 #[web::get("/merlin/metrics")]
 pub async fn metrics(req: HttpRequest) -> HttpResponse {
@@ -220,12 +226,19 @@ pub struct SendButtons {
 }
 
 #[web::post("/message/sendButtons/{name}")]
-pub async fn send_buttons(req: HttpRequest, name: Path<String>, body: Json<SendButtons>) -> HttpResponse {
+pub async fn send_buttons(
+    req: HttpRequest,
+    name: Path<String>,
+    body: Json<SendButtons>,
+) -> HttpResponse {
     let st = super::st();
     guard!(req, st, Some(&name));
     let b = body.into_inner();
     if b.description.is_empty() || b.buttons.is_empty() || b.buttons.len() > 3 {
-        return error(StatusCode::BAD_REQUEST, "description and 1-3 buttons are required");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "description and 1-3 buttons are required",
+        );
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let items = b
@@ -233,12 +246,20 @@ pub async fn send_buttons(req: HttpRequest, name: Path<String>, body: Json<SendB
         .into_iter()
         .enumerate()
         .map(|(i, x)| build::ButtonSpec {
-            id: if x.id.is_empty() { format!("btn-{i}") } else { x.id },
+            id: if x.id.is_empty() {
+                format!("btn-{i}")
+            } else {
+                x.id
+            },
             text: x.display_text,
         })
         .collect();
     let msg = build::buttons(&b.title, &b.description, &b.footer, items);
-    sent(st.manager.send_message(&name, &b.number, "buttons", request, msg).await)
+    sent(
+        st.manager
+            .send_message(&name, &b.number, "buttons", request, msg)
+            .await,
+    )
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -274,7 +295,10 @@ pub async fn send_list(req: HttpRequest, name: Path<String>, body: Json<SendList
     guard!(req, st, Some(&name));
     let b = body.into_inner();
     if b.button_text.is_empty() || b.sections.iter().all(|s| s.rows.is_empty()) {
-        return error(StatusCode::BAD_REQUEST, "buttonText and at least one row are required");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "buttonText and at least one row are required",
+        );
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let mut n = 0;
@@ -289,7 +313,11 @@ pub async fn send_list(req: HttpRequest, name: Path<String>, body: Json<SendList
                 .map(|r| {
                     n += 1;
                     build::RowSpec {
-                        id: if r.row_id.is_empty() { format!("row-{n}") } else { r.row_id },
+                        id: if r.row_id.is_empty() {
+                            format!("row-{n}")
+                        } else {
+                            r.row_id
+                        },
                         title: r.title,
                         description: r.description,
                     }
@@ -297,8 +325,18 @@ pub async fn send_list(req: HttpRequest, name: Path<String>, body: Json<SendList
                 .collect(),
         })
         .collect();
-    let msg = build::list(&b.title, &b.description, &b.button_text, &b.footer_text, sections);
-    sent(st.manager.send_message(&name, &b.number, "list", request, msg).await)
+    let msg = build::list(
+        &b.title,
+        &b.description,
+        &b.button_text,
+        &b.footer_text,
+        sections,
+    );
+    sent(
+        st.manager
+            .send_message(&name, &b.number, "list", request, msg)
+            .await,
+    )
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -324,7 +362,11 @@ pub async fn send_poll(req: HttpRequest, name: Path<String>, body: Json<SendPoll
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let count = b.selectable_count.clamp(0, b.values.len() as u32);
-    sent(st.manager.send_poll(&name, &b.number, request, b.name, b.values, count).await)
+    sent(
+        st.manager
+            .send_poll(&name, &b.number, request, b.name, b.values, count)
+            .await,
+    )
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -339,7 +381,11 @@ pub struct SendLocation {
 }
 
 #[web::post("/message/sendLocation/{name}")]
-pub async fn send_location(req: HttpRequest, name: Path<String>, body: Json<SendLocation>) -> HttpResponse {
+pub async fn send_location(
+    req: HttpRequest,
+    name: Path<String>,
+    body: Json<SendLocation>,
+) -> HttpResponse {
     let st = super::st();
     guard!(req, st, Some(&name));
     let b = body.into_inner();
@@ -348,7 +394,11 @@ pub async fn send_location(req: HttpRequest, name: Path<String>, body: Json<Send
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let msg = build::location(b.latitude, b.longitude, &b.name, &b.address);
-    sent(st.manager.send_message(&name, &b.number, "location", request, msg).await)
+    sent(
+        st.manager
+            .send_message(&name, &b.number, "location", request, msg)
+            .await,
+    )
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -373,26 +423,41 @@ pub struct SendContact {
 }
 
 #[web::post("/message/sendContact/{name}")]
-pub async fn send_contact(req: HttpRequest, name: Path<String>, body: Json<SendContact>) -> HttpResponse {
+pub async fn send_contact(
+    req: HttpRequest,
+    name: Path<String>,
+    body: Json<SendContact>,
+) -> HttpResponse {
     let st = super::st();
     guard!(req, st, Some(&name));
     let b = body.into_inner();
     if b.contact.is_empty() || b.contact.iter().any(|c| c.full_name.is_empty()) {
-        return error(StatusCode::BAD_REQUEST, "at least one contact with fullName is required");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "at least one contact with fullName is required",
+        );
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let list = b
         .contact
         .into_iter()
         .map(|c| build::ContactSpec {
-            phone: if c.phone_number.is_empty() { c.wuid } else { c.phone_number },
+            phone: if c.phone_number.is_empty() {
+                c.wuid
+            } else {
+                c.phone_number
+            },
             full_name: c.full_name,
             organization: c.organization,
             email: c.email,
             url: c.url,
         })
         .collect();
-    sent(st.manager.send_message(&name, &b.number, "contact", request, build::contacts(list)).await)
+    sent(
+        st.manager
+            .send_message(&name, &b.number, "contact", request, build::contacts(list))
+            .await,
+    )
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -412,15 +477,31 @@ pub struct SendReaction {
 }
 
 #[web::post("/message/sendReaction/{name}")]
-pub async fn send_reaction(req: HttpRequest, name: Path<String>, body: Json<SendReaction>) -> HttpResponse {
+pub async fn send_reaction(
+    req: HttpRequest,
+    name: Path<String>,
+    body: Json<SendReaction>,
+) -> HttpResponse {
     let st = super::st();
     guard!(req, st, Some(&name));
     let b = body.into_inner();
     if b.key.id.is_empty() || b.key.remote_jid.is_empty() {
-        return error(StatusCode::BAD_REQUEST, "key.remoteJid and key.id are required");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "key.remoteJid and key.id are required",
+        );
     }
     let request = serde_json::to_value(&b).unwrap_or_default();
     let k = b.key;
-    let target = ReactionTarget { remote_jid: k.remote_jid, from_me: k.from_me, id: k.id, participant: k.participant };
-    sent(st.manager.send_reaction(&name, request, target, b.reaction).await)
+    let target = ReactionTarget {
+        remote_jid: k.remote_jid,
+        from_me: k.from_me,
+        id: k.id,
+        participant: k.participant,
+    };
+    sent(
+        st.manager
+            .send_reaction(&name, request, target, b.reaction)
+            .await,
+    )
 }

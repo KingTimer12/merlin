@@ -55,12 +55,17 @@ impl Manager {
     }
 
     pub(super) fn session_path(&self, name: &str) -> PathBuf {
-        self.inner.data_dir.join("sessions").join(format!("{name}.db"))
+        self.inner
+            .data_dir
+            .join("sessions")
+            .join(format!("{name}.db"))
     }
 
     /// Load persisted instances and reconnect the ones with a stored session.
     pub async fn restore(&self) {
-        let Ok(raw) = std::fs::read(self.registry_path()) else { return };
+        let Ok(raw) = std::fs::read(self.registry_path()) else {
+            return;
+        };
         let metas: Vec<InstanceMeta> = match serde_json::from_slice(&raw) {
             Ok(m) => m,
             Err(e) => return log::error!("instances.json corrupt: {e}"),
@@ -77,15 +82,21 @@ impl Manager {
 
     fn insert(&self, meta: InstanceMeta) -> Arc<Instance> {
         let inst = Arc::new(Instance::new(meta, self.inner.global_webhook.as_ref()));
-        self.inner.instances.insert(inst.name().clone(), inst.clone());
+        self.inner
+            .instances
+            .insert(inst.name().clone(), inst.clone());
         inst
     }
 
     /// Atomic write (tmp + rename) of the registry. One-time-ish cost, kept simple.
     async fn persist(&self) {
         let _g = self.inner.persist_lock.lock().await;
-        let metas: Vec<InstanceMeta> =
-            self.inner.instances.iter().map(|e| e.value().meta.clone()).collect();
+        let metas: Vec<InstanceMeta> = self
+            .inner
+            .instances
+            .iter()
+            .map(|e| e.value().meta.clone())
+            .collect();
         let path = self.registry_path();
         let tmp = path.with_extension("json.tmp");
         let res = serde_json::to_vec_pretty(&metas)
@@ -98,11 +109,20 @@ impl Manager {
     }
 
     pub fn get(&self, name: &str) -> Result<Arc<Instance>, WaError> {
-        self.inner.instances.get(name).map(|e| e.value().clone()).ok_or(WaError::NotFound)
+        self.inner
+            .instances
+            .get(name)
+            .map(|e| e.value().clone())
+            .ok_or(WaError::NotFound)
     }
 
     pub fn list(&self) -> Vec<Arc<Instance>> {
-        let mut v: Vec<_> = self.inner.instances.iter().map(|e| e.value().clone()).collect();
+        let mut v: Vec<_> = self
+            .inner
+            .instances
+            .iter()
+            .map(|e| e.value().clone())
+            .collect();
         v.sort_unstable_by(|a, b| a.name().cmp(b.name()));
         v
     }
@@ -116,7 +136,9 @@ impl Manager {
     ) -> Result<Arc<Instance>, WaError> {
         if name.is_empty()
             || name.len() > 64
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return Err(WaError::BadRequest(
                 "instanceName must be 1-64 chars of [A-Za-z0-9_-]".into(),
@@ -127,7 +149,9 @@ impl Manager {
         }
         let token = match token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
             Some(t) if t.len() < 16 => {
-                return Err(WaError::BadRequest("token must be at least 16 chars".into()));
+                return Err(WaError::BadRequest(
+                    "token must be at least 16 chars".into(),
+                ));
             }
             Some(t) => t,
             None => uuid::Uuid::new_v4().simple().to_string(),

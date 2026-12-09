@@ -16,12 +16,17 @@ impl Assets {
     pub fn load(dir: &std::path::Path) -> Self {
         let mut map = HashMap::new();
         let Ok(rd) = std::fs::read_dir(dir) else {
-            log::warn!("frontend assets not found at {} (run `npm run build` in frontend/)", dir.display());
+            log::warn!(
+                "frontend assets not found at {} (run `npm run build` in frontend/)",
+                dir.display()
+            );
             return Self(map);
         };
         for entry in rd.flatten() {
             let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                continue;
+            };
             let mime = match path.extension().and_then(|e| e.to_str()) {
                 Some("js") => "application/javascript",
                 Some("css") => "text/css",
@@ -84,12 +89,14 @@ pub async fn dashboard_home(req: HttpRequest) -> HttpResponse {
     let list = st.manager.list();
     let instances: Vec<_> = list
         .iter()
-        .map(|i| json!({
-            "view": i.view(),
-            "qrSvg": i.qr().and_then(|q| qr_svg(&q)),
-            "pairingCode": i.pair_code(),
-            "token": i.meta.token,
-        }))
+        .map(|i| {
+            json!({
+                "view": i.view(),
+                "qrSvg": i.qr().and_then(|q| qr_svg(&q)),
+                "pairingCode": i.pair_code(),
+                "token": i.meta.token,
+            })
+        })
         .collect();
     let tel = st.manager.telemetry();
     st.inertia.render(
@@ -114,14 +121,19 @@ pub struct LoginForm {
 pub async fn dashboard_login(req: HttpRequest, form: web::types::Json<LoginForm>) -> HttpResponse {
     let st = super::st();
     if !super::subtle_ct(&form.apikey, &st.api_key) {
-        return st.inertia.render(&req, "Login", json!({ "error": "Invalid API key" }));
+        return st
+            .inertia
+            .render(&req, "Login", json!({ "error": "Invalid API key" }));
     }
     let mut res = Inertia::redirect("/");
     res.headers_mut().insert(
         header::SET_COOKIE,
-        format!("merlin_key={}; Path=/; HttpOnly; SameSite=Strict", form.apikey)
-            .parse()
-            .expect("cookie header"),
+        format!(
+            "merlin_key={}; Path=/; HttpOnly; SameSite=Strict",
+            form.apikey
+        )
+        .parse()
+        .expect("cookie header"),
     );
     res
 }
@@ -139,8 +151,17 @@ pub async fn logs_page(req: HttpRequest) -> HttpResponse {
     if !authorized(&req, st, None) {
         return Inertia::redirect("/login");
     }
-    let names: Vec<String> = st.manager.list().iter().map(|i| i.meta.instance_name.clone()).collect();
-    st.inertia.render(&req, "Logs", json!({ "logs": st.manager.telemetry().logs(500, None), "instances": names }))
+    let names: Vec<String> = st
+        .manager
+        .list()
+        .iter()
+        .map(|i| i.meta.instance_name.clone())
+        .collect();
+    st.inertia.render(
+        &req,
+        "Logs",
+        json!({ "logs": st.manager.telemetry().logs(500, None), "instances": names }),
+    )
 }
 
 #[web::post("/logout")]
@@ -148,11 +169,12 @@ pub async fn dashboard_logout() -> HttpResponse {
     let mut res = Inertia::redirect("/login");
     res.headers_mut().insert(
         header::SET_COOKIE,
-        "merlin_key=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict".parse().expect("cookie header"),
+        "merlin_key=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+            .parse()
+            .expect("cookie header"),
     );
     res
 }
-
 
 /// Render the pairing QR locally: the payload is a login credential and must
 /// never be sent to a third-party QR service.

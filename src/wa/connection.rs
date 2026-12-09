@@ -72,7 +72,11 @@ impl Manager {
             })
             .on_logged_out(move |_ev| {
                 i_out.set_state(ConnState::Close);
-                m_out.emit(&i_out, "connection.update", json!({ "state": "close", "reason": "logged_out" }));
+                m_out.emit(
+                    &i_out,
+                    "connection.update",
+                    json!({ "state": "close", "reason": "logged_out" }),
+                );
                 async {}
             })
             .on_message(move |ctx| {
@@ -81,10 +85,16 @@ impl Manager {
             });
 
         if let Some(phone) = pair_number.map(|n| digits(&n)).filter(|n| !n.is_empty()) {
-            builder = builder.with_pair_code(PairCodeOptions { phone_number: phone, ..Default::default() });
+            builder = builder.with_pair_code(PairCodeOptions {
+                phone_number: phone,
+                ..Default::default()
+            });
         }
 
-        let bot = builder.build().await.map_err(|e| WaError::Internal(format!("bot: {e}")))?;
+        let bot = builder
+            .build()
+            .await
+            .map_err(|e| WaError::Internal(format!("bot: {e}")))?;
         let handle = bot.spawn();
         *inst.client.write() = Some(handle.client());
         *inst.handle.lock() = Some(handle);
@@ -109,7 +119,11 @@ impl Manager {
     pub async fn logout(&self, name: &str) -> Result<(), WaError> {
         let inst = self.get(name)?;
         if let Some(client) = inst.client() {
-            let _ = self.inner.rt.spawn(async move { client.logout().await }).await;
+            let _ = self
+                .inner
+                .rt
+                .spawn(async move { client.logout().await })
+                .await;
         }
         self.stop(&inst).await;
         let _ = std::fs::remove_file(self.session_path(name));
