@@ -1,0 +1,28 @@
+[package]
+name = "merlin"
+version = "0.1.0"
+edition = "2024"
+description = "Evolution-API style WhatsApp gateway in Rust (ntex + whatsapp-rust + Inertia)"
+
+[dependencies]
+ntex = { version = "4", features = ["neon-polling"] }
+whatsapp-rust = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+dashmap = "6"
+parking_lot = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+uuid = { version = "1", features = ["v4"] }
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+mimalloc = "0.1"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+opt-level = 3
