@@ -65,8 +65,19 @@ const MIN_KEY_LEN: usize = 16;
 fn api_key_from_env(data_dir: &Path) -> String {
     let why = match env::var("MERLIN_API_KEY") {
         Ok(k) if k.trim().len() >= MIN_KEY_LEN => return k,
-        Ok(_) => "shorter than 16 chars",
-        Err(_) => "not set",
+        // Set but too weak: a typo-sized key silently replaced by a random one
+        // is confusing (the login just fails), so refuse to start instead.
+        Ok(k) if !k.trim().is_empty() => {
+            eprintln!(
+                "error: MERLIN_API_KEY is too short ({} chars, minimum {MIN_KEY_LEN}).\n\
+                 Use a longer key, e.g.: MERLIN_API_KEY=$(openssl rand -hex 16)\n\
+                 Or leave it unset: a random key is then saved to {}",
+                k.trim().len(),
+                data_dir.join("api-key").display()
+            );
+            std::process::exit(1);
+        }
+        _ => "not set",
     };
     let path = data_dir.join("api-key");
     if let Ok(k) = std::fs::read_to_string(&path) {
