@@ -89,10 +89,6 @@ pub fn identify(req: &HttpRequest, st: &AppState, instance: Option<&str>) -> Opt
         .then(|| Identity::Instance(inst.name().clone()))
 }
 
-pub fn authorized(req: &HttpRequest, st: &AppState, instance: Option<&str>) -> bool {
-    identify(req, st, instance).is_some()
-}
-
 fn client_ip(req: &HttpRequest) -> String {
     // Behind a reverse proxy this is the proxy's address.
     req.peer_addr()
@@ -125,6 +121,33 @@ pub fn locked_out(req: &HttpRequest, st: &AppState) -> Option<HttpResponse> {
 pub fn auth_failed(req: &HttpRequest, st: &AppState) -> HttpResponse {
     st.auth_fail.check(&client_ip(req));
     error(StatusCode::UNAUTHORIZED, "Unauthorized")
+}
+
+/// Outcome of checking a dashboard page request.
+pub enum Access {
+    Granted,
+    /// No credentials sent (plain visitor).
+    Anonymous,
+    /// Refused (locked-out address); send this response as is.
+    Denied(HttpResponse),
+}
+
+/// Page-level auth with the same brute-force brake as the API: a locked-out
+/// address is refused before any key is compared, and a presented key that
+/// does not match counts as a failed attempt. Visitors with no key are not
+/// counted.
+pub fn page_access(req: &HttpRequest, st: &AppState) -> Access {
+    if let Some(res) = locked_out(req, st) {
+        return Access::Denied(res);
+    }
+    if identify(req, st, None).is_some() {
+        return Access::Granted;
+    }
+    let presented = req.headers().contains_key("apikey") || cookie(req, "merlin_key").is_some();
+    if presented {
+        auth_failed(req, st);
+    }
+    Access::Anonymous
 }
 
 /// Authenticate and rate-limit an API request.

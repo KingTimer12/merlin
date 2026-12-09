@@ -1,6 +1,6 @@
 //! Inertia-driven management dashboard + embedded static assets.
 
-use super::{authorized, inertia::Inertia};
+use super::{Access, inertia::Inertia, page_access};
 use ntex::http::header;
 use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
@@ -83,8 +83,10 @@ pub async fn asset(file: web::types::Path<String>) -> HttpResponse {
 #[web::get("/")]
 pub async fn dashboard_home(req: HttpRequest) -> HttpResponse {
     let st = super::st();
-    if !authorized(&req, st, None) {
-        return Inertia::redirect("/login");
+    match page_access(&req, st) {
+        Access::Granted => {}
+        Access::Anonymous => return Inertia::redirect("/login"),
+        Access::Denied(res) => return res,
     }
     let list = st.manager.list();
     let instances: Vec<_> = list
@@ -145,15 +147,17 @@ pub async fn dashboard_login(req: HttpRequest, form: web::types::Json<LoginForm>
 #[web::get("/docs")]
 pub async fn docs(req: HttpRequest) -> HttpResponse {
     let st = super::st();
-    let authed = authorized(&req, st, None);
+    let authed = matches!(page_access(&req, st), Access::Granted);
     st.inertia.render(&req, "Docs", json!({ "authed": authed }))
 }
 
 #[web::get("/logs")]
 pub async fn logs_page(req: HttpRequest) -> HttpResponse {
     let st = super::st();
-    if !authorized(&req, st, None) {
-        return Inertia::redirect("/login");
+    match page_access(&req, st) {
+        Access::Granted => {}
+        Access::Anonymous => return Inertia::redirect("/login"),
+        Access::Denied(res) => return res,
     }
     let names: Vec<String> = st
         .manager
@@ -171,8 +175,10 @@ pub async fn logs_page(req: HttpRequest) -> HttpResponse {
 #[web::get("/batches")]
 pub async fn batches_page(req: HttpRequest) -> HttpResponse {
     let st = super::st();
-    if !authorized(&req, st, None) {
-        return Inertia::redirect("/login");
+    match page_access(&req, st) {
+        Access::Granted => {}
+        Access::Anonymous => return Inertia::redirect("/login"),
+        Access::Denied(res) => return res,
     }
     let instances: Vec<_> = st
         .manager
