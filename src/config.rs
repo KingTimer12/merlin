@@ -1,4 +1,7 @@
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -15,12 +18,13 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Self {
         let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let data_dir: PathBuf = env::var("MERLIN_DATA_DIR")
+            .unwrap_or_else(|_| "./data".into())
+            .into();
         Self {
             bind: env::var("MERLIN_BIND").unwrap_or_else(|_| "0.0.0.0:8080".into()),
-            api_key: api_key_from_env(),
-            data_dir: env::var("MERLIN_DATA_DIR")
-                .unwrap_or_else(|_| "./data".into())
-                .into(),
+            api_key: api_key_from_env(&data_dir),
+            data_dir,
             global_webhook: env::var("MERLIN_WEBHOOK_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -39,20 +43,49 @@ impl Config {
 
 const MIN_KEY_LEN: usize = 16;
 
-/// Never falls back to a well-known secret: an unset or too-short
-/// `MERLIN_API_KEY` yields a random key, printed once at startup.
-fn api_key_from_env() -> String {
-    match env::var("MERLIN_API_KEY") {
-        Ok(k) if k.trim().len() >= MIN_KEY_LEN => k,
-        other => {
-            let key = uuid::Uuid::new_v4().simple().to_string();
-            let why = if other.is_ok() {
-                "shorter than 16 chars"
-            } else {
-                "not set"
-            };
-            log::warn!("MERLIN_API_KEY {why}; generated a random key for this run: {key}");
-            key
+/// Never falls back to a well-known secret. Without a strong `MERLIN_API_KEY`,
+/// a random key is generated once and kept in `<data_dir>/api-key` (mode 0600),
+/// so it survives restarts. Only the file path is logged, never the key.
+fn api_key_from_env(data_dir: &Path) -> String {
+    let why = match env::var("MERLIN_API_KEY") {
+        Ok(k) if k.trim().len() >= MIN_KEY_LEN => return k,
+        Ok(_) => "shorter than 16 chars",
+        Err(_) => "not set",
+    };
+    let path = data_dir.join("api-key");
+    if let Ok(k) = std::fs::read_to_string(&path) {
+        let k = k.trim();
+        if k.len() >= MIN_KEY_LEN {
+            log::warn!(
+                "MERLIN_API_KEY {why}; using the generated key in {}",
+                path.display()
+            );
+            return k.to_owned();
         }
     }
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    match write_private(&path, &key) {
+        Ok(()) => log::warn!(
+            "MERLIN_API_KEY {why}; generated a key, saved to {}",
+            path.display()
+        ),
+        Err(e) => log::warn!(
+            "MERLIN_API_KEY {why}; generated an in-memory key (could not save to {}: {e}). \
+             Set MERLIN_API_KEY to keep access across restarts",
+            path.display()
+        ),
+    }
+    key
+}
+
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(path)?.write_all(content.as_bytes())
 }
