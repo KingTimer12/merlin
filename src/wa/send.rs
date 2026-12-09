@@ -105,9 +105,9 @@ impl Manager {
                 return Err(WaError::NotConnected);
             }
             let client = inst.client().ok_or(WaError::NotConnected)?;
-            Ok((inst.name().clone(), client, to_jid(to)?))
+            Ok((inst, client, to_jid(to)?))
         });
-        let (inst_name, client, jid) = match resolved {
+        let (inst, client, jid) = match resolved {
             Ok(v) => v,
             Err(e) => {
                 self.record(name.into(), kind, to.to_owned(), None, request, Err(&e));
@@ -132,7 +132,17 @@ impl Manager {
                 })
             });
         let latency = Some(started.elapsed().as_millis() as u64);
-        self.record(inst_name, kind, jid_s, latency, request, res.as_ref());
+        if res.is_ok() {
+            inst.window.note(now_ms());
+        }
+        self.record(
+            inst.name().clone(),
+            kind,
+            jid_s,
+            latency,
+            request,
+            res.as_ref(),
+        );
         res
     }
 

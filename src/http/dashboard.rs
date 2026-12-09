@@ -120,7 +120,11 @@ pub struct LoginForm {
 #[web::post("/login")]
 pub async fn dashboard_login(req: HttpRequest, form: web::types::Json<LoginForm>) -> HttpResponse {
     let st = super::st();
+    if let Some(res) = super::locked_out(&req, st) {
+        return res;
+    }
     if !super::subtle_ct(&form.apikey, &st.api_key) {
+        super::auth_failed(&req, st);
         return st
             .inertia
             .render(&req, "Login", json!({ "error": "Invalid API key" }));
@@ -161,6 +165,30 @@ pub async fn logs_page(req: HttpRequest) -> HttpResponse {
         &req,
         "Logs",
         json!({ "logs": st.manager.telemetry().logs(500, None), "instances": names }),
+    )
+}
+
+#[web::get("/batches")]
+pub async fn batches_page(req: HttpRequest) -> HttpResponse {
+    let st = super::st();
+    if !authorized(&req, st, None) {
+        return Inertia::redirect("/login");
+    }
+    let instances: Vec<_> = st
+        .manager
+        .list()
+        .iter()
+        .map(|i| json!({ "name": i.name(), "status": i.state() }))
+        .collect();
+    st.inertia.render(
+        &req,
+        "Batches",
+        json!({
+            "instances": instances,
+            "batches": st.manager.list_all_batches(),
+            "optout": st.manager.optout_list(),
+            "policy": st.manager.policy(),
+        }),
     )
 }
 

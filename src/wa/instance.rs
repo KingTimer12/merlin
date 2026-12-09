@@ -1,5 +1,7 @@
 //! One WhatsApp account: persisted metadata plus live connection state.
 
+use super::manager::GlobalWebhook;
+use super::safety::{DAY_MS, SendWindow};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -35,6 +37,13 @@ pub struct InstanceMeta {
     pub number: Option<String>,
     #[serde(default)]
     pub webhook: Option<String>,
+    /// HMAC key for this instance's webhooks; never returned by listing routes.
+    #[serde(default)]
+    pub webhook_secret: Option<String>,
+    /// Creation time (ms since epoch); 0 for instances created before this
+    /// was tracked. Drives the new-number warm-up ramp.
+    #[serde(default)]
+    pub created_at: u64,
 }
 
 pub struct Instance {
@@ -44,11 +53,15 @@ pub struct Instance {
     /// Resolved webhook URL (instance or global), computed once at creation
     /// instead of on every emitted event.
     pub(super) webhook: Option<Arc<str>>,
+    /// Resolved signing key (instance or global).
+    pub(super) webhook_secret: Option<Arc<str>>,
     state: AtomicU8,
     pub(super) qr: RwLock<Option<String>>,
     pub(super) pair_code: RwLock<Option<String>>,
     pub(super) client: RwLock<Option<Arc<Client>>>,
     pub(super) handle: Mutex<Option<BotHandle>>,
+    /// Rolling record of successful sends, used for hourly/daily caps.
+    pub(super) window: SendWindow,
 }
 
 #[derive(Serialize)]
@@ -61,21 +74,32 @@ pub struct InstanceView<'a> {
 }
 
 impl Instance {
-    pub(super) fn new(meta: InstanceMeta, global_webhook: Option<&Arc<str>>) -> Self {
+    pub(super) fn new(meta: InstanceMeta, global: &GlobalWebhook) -> Self {
         Self {
             name: meta.instance_name.as_str().into(),
             webhook: meta
                 .webhook
                 .as_deref()
                 .map(Arc::from)
-                .or_else(|| global_webhook.cloned()),
+                .or_else(|| global.url.clone()),
+            webhook_secret: meta
+                .webhook_secret
+                .as_deref()
+                .map(Arc::from)
+                .or_else(|| global.secret.clone()),
             meta,
             state: AtomicU8::new(ConnState::Close as u8),
             qr: RwLock::new(None),
             pair_code: RwLock::new(None),
             client: RwLock::new(None),
             handle: Mutex::new(None),
+            window: SendWindow::default(),
         }
+    }
+
+    /// Whole days since creation, or `None` if unknown.
+    pub(super) fn age_days(&self, now: u64) -> Option<u64> {
+        (self.meta.created_at > 0).then(|| now.saturating_sub(self.meta.created_at) / DAY_MS)
     }
 
     pub fn name(&self) -> &Arc<str> {

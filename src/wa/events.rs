@@ -2,6 +2,7 @@
 
 use super::Manager;
 use super::instance::Instance;
+use super::safety::{is_optout_keyword, normalize_number};
 use crate::telemetry::LogEntry;
 use crate::webhook::{WebhookEvent, now_ms};
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ impl Manager {
                 date_time: now_ms(),
                 data,
                 url: url.clone(),
+                secret: inst.webhook_secret.clone(),
             });
         }
     }
@@ -28,6 +30,7 @@ impl Manager {
         tel.c.received.fetch_add(1, Relaxed);
         let src = &ctx.info.source;
         let chat = src.chat.to_string();
+        self.auto_optout(ctx);
         let data = json!({
             "key": {
                 "id": ctx.info.id.to_string(),
@@ -57,5 +60,27 @@ impl Manager {
             request: Value::Null,
             response,
         });
+    }
+
+    /// A direct-chat reply such as "parar" or "sair" adds the sender to the
+    /// opt-out list so later batches skip them.
+    fn auto_optout(&self, ctx: &MessageContext) {
+        let src = &ctx.info.source;
+        if src.is_from_me || src.is_group {
+            return;
+        }
+        let Some(text) = ctx.message.text_content() else {
+            return;
+        };
+        if !is_optout_keyword(text) {
+            return;
+        }
+        let chat = src.chat.to_string();
+        let user = chat.split('@').next().unwrap_or_default();
+        if let Some(number) = normalize_number(user)
+            && self.inner.optout.add(number)
+        {
+            log::info!("opt-out registered from an incoming reply");
+        }
     }
 }

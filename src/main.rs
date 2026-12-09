@@ -46,7 +46,9 @@ fn main() -> std::io::Result<()> {
         cfg.data_dir.clone(),
         webhooks,
         cfg.global_webhook.clone(),
+        cfg.webhook_secret.clone(),
         tel,
+        cfg.policy.clone(),
     );
     wa_rt.block_on(manager.restore());
 
@@ -64,6 +66,8 @@ fn main() -> std::io::Result<()> {
         manager,
         inertia: http::inertia::Inertia::new(&version, "Merlin"),
         assets,
+        limiter: http::limiter::Limiter::new(cfg.rate_per_min, cfg.rate_burst),
+        auth_fail: http::limiter::Limiter::new(cfg.auth_fail_per_min, 10),
     });
 
     log::info!("merlin listening on {}", cfg.bind);
@@ -86,6 +90,13 @@ fn main() -> std::io::Result<()> {
                     api::send_location,
                     api::send_contact,
                     api::send_reaction,
+                    api::send_batch,
+                    api::batch_list,
+                    api::batch_get,
+                    api::batch_cancel,
+                    api::optout_list,
+                    api::optout_add,
+                    api::optout_remove,
                     api::metrics,
                     api::logs,
                 ))
@@ -97,6 +108,7 @@ fn main() -> std::io::Result<()> {
                     dashboard::dashboard_logout,
                     dashboard::docs,
                     dashboard::logs_page,
+                    dashboard::batches_page,
                 ))
         })
         .listen(listener, SharedCfg::new("merlin"))?

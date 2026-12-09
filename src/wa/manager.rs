@@ -1,12 +1,20 @@
 //! Instance registry: create / list / delete and persistence to disk.
 
+use super::batch::Batch;
 use super::instance::{Instance, InstanceMeta};
+use super::safety::{OptOut, Policy};
 use super::{WaError, jid::digits};
 use crate::telemetry::Telemetry;
-use crate::webhook::Webhooks;
+use crate::webhook::{Webhooks, now_ms};
 use dashmap::DashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Defaults applied to instances that have no webhook settings of their own.
+pub(super) struct GlobalWebhook {
+    pub(super) url: Option<Arc<str>>,
+    pub(super) secret: Option<Arc<str>>,
+}
 
 #[derive(Clone)]
 pub struct Manager {
@@ -19,9 +27,12 @@ pub(super) struct ManagerInner {
     pub(super) rt: tokio::runtime::Handle,
     data_dir: PathBuf,
     pub(super) webhooks: Webhooks,
-    global_webhook: Option<Arc<str>>,
+    global_webhook: GlobalWebhook,
     persist_lock: tokio::sync::Mutex<()>,
     pub(super) tel: Arc<Telemetry>,
+    pub(super) policy: Policy,
+    pub(super) optout: OptOut,
+    pub(super) batches: DashMap<String, Arc<Batch>>,
 }
 
 impl Manager {
@@ -30,18 +41,27 @@ impl Manager {
         data_dir: PathBuf,
         webhooks: Webhooks,
         global_webhook: Option<String>,
+        webhook_secret: Option<String>,
         tel: Arc<Telemetry>,
+        policy: Policy,
     ) -> Self {
         std::fs::create_dir_all(data_dir.join("sessions")).expect("create data dir");
+        let optout = OptOut::load(data_dir.join("optout.json"));
         Self {
             inner: Arc::new(ManagerInner {
                 instances: DashMap::new(),
                 rt,
                 data_dir,
                 webhooks,
-                global_webhook: global_webhook.map(Into::into),
+                global_webhook: GlobalWebhook {
+                    url: global_webhook.map(Into::into),
+                    secret: webhook_secret.filter(|s| !s.is_empty()).map(Into::into),
+                },
                 persist_lock: tokio::sync::Mutex::new(()),
                 tel,
+                policy,
+                optout,
+                batches: DashMap::new(),
             }),
         }
     }
@@ -81,7 +101,7 @@ impl Manager {
     }
 
     fn insert(&self, meta: InstanceMeta) -> Arc<Instance> {
-        let inst = Arc::new(Instance::new(meta, self.inner.global_webhook.as_ref()));
+        let inst = Arc::new(Instance::new(meta, &self.inner.global_webhook));
         self.inner
             .instances
             .insert(inst.name().clone(), inst.clone());
@@ -132,6 +152,7 @@ impl Manager {
         name: String,
         number: Option<String>,
         webhook: Option<String>,
+        webhook_secret: Option<String>,
         token: Option<String>,
     ) -> Result<Arc<Instance>, WaError> {
         if name.is_empty()
@@ -160,7 +181,19 @@ impl Manager {
             instance_name: name,
             token,
             number: number.map(|n| digits(&n)).filter(|n| !n.is_empty()),
+            // A webhook always gets a signing key: the one given, the global one,
+            // or a fresh random one returned once in the create response.
+            webhook_secret: webhook.as_ref().and_then(|_| {
+                webhook_secret.filter(|s| !s.is_empty()).or_else(|| {
+                    self.inner
+                        .global_webhook
+                        .secret
+                        .is_none()
+                        .then(|| uuid::Uuid::new_v4().simple().to_string())
+                })
+            }),
             webhook,
+            created_at: now_ms(),
         };
         let inst = self.insert(meta);
         self.persist().await;

@@ -1,6 +1,6 @@
 //! Evolution-API compatible REST surface.
 
-use super::{authorized, error};
+use super::error;
 use ntex::http::StatusCode;
 use ntex::web::{
     self, HttpRequest, HttpResponse,
@@ -11,8 +11,8 @@ use serde_json::json;
 
 macro_rules! guard {
     ($req:expr, $st:expr, $inst:expr) => {
-        if !authorized(&$req, &$st, $inst) {
-            return error(StatusCode::UNAUTHORIZED, "Unauthorized");
+        if let Err(res) = super::gate(&$req, $st, $inst) {
+            return res;
         }
     };
 }
@@ -35,7 +35,12 @@ pub struct CreateInstance {
 #[serde(untagged)]
 pub enum WebhookCfg {
     Url(String),
-    Obj { url: String },
+    Obj {
+        url: String,
+        /// HMAC key; generated when omitted and no global key is set.
+        #[serde(default)]
+        secret: Option<String>,
+    },
 }
 
 #[web::post("/instance/create")]
@@ -43,12 +48,14 @@ pub async fn create(req: HttpRequest, body: Json<CreateInstance>) -> HttpRespons
     let st = super::st();
     guard!(req, st, None);
     let b = body.into_inner();
-    let webhook = b.webhook.map(|w| match w {
-        WebhookCfg::Url(u) | WebhookCfg::Obj { url: u } => u,
-    });
+    let (webhook, secret) = match b.webhook {
+        Some(WebhookCfg::Url(u)) => (Some(u), None),
+        Some(WebhookCfg::Obj { url, secret }) => (Some(url), secret),
+        None => (None, None),
+    };
     let inst = match st
         .manager
-        .create(b.instance_name, b.number.clone(), webhook, b.token)
+        .create(b.instance_name, b.number.clone(), webhook, secret, b.token)
         .await
     {
         Ok(i) => i,
@@ -62,6 +69,8 @@ pub async fn create(req: HttpRequest, body: Json<CreateInstance>) -> HttpRespons
     HttpResponse::Created().json(&json!({
         "instance": inst.view(),
         "hash": inst.meta.token,
+        // shown only here: use it to verify X-Merlin-Signature on your endpoint
+        "webhookSecret": inst.meta.webhook_secret,
     }))
 }
 
@@ -504,4 +513,152 @@ pub async fn send_reaction(
             .send_reaction(&name, request, target, b.reaction)
             .await,
     )
+}
+
+// ---------- batch sending + opt-out ----------
+
+use crate::wa::{BatchOptions, NewRecipient};
+use std::collections::HashMap;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum RecipientIn {
+    Number(String),
+    Detailed {
+        number: String,
+        #[serde(default)]
+        vars: HashMap<String, String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendBatch {
+    /// Must be true: the caller confirms every recipient agreed to receive
+    /// these messages.
+    #[serde(default)]
+    consent: bool,
+    /// Template; `{{var}}` placeholders are filled from each recipient's `vars`.
+    text: String,
+    recipients: Vec<RecipientIn>,
+    /// Pacing, caps and the failure circuit-breaker. On unless set to false,
+    /// which also requires `acknowledgeRisk: true`.
+    #[serde(default = "yes")]
+    safeguards: bool,
+    #[serde(default)]
+    acknowledge_risk: bool,
+    /// Fixed pause between messages when safeguards are off (ms, default 0).
+    #[serde(default)]
+    delay_ms: u64,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[web::post("/message/sendBatch/{name}")]
+pub async fn send_batch(
+    req: HttpRequest,
+    name: Path<String>,
+    body: Json<SendBatch>,
+) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, Some(&name));
+    let b = body.into_inner();
+    if !b.consent {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "consent must be true: confirm every recipient opted in to receive these messages",
+        );
+    }
+    let recipients = b
+        .recipients
+        .into_iter()
+        .map(|r| match r {
+            RecipientIn::Number(number) => NewRecipient {
+                number,
+                vars: HashMap::new(),
+            },
+            RecipientIn::Detailed { number, vars } => NewRecipient { number, vars },
+        })
+        .collect();
+    if !b.safeguards {
+        if !b.acknowledge_risk {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "safeguards: false requires acknowledgeRisk: true (the sender takes responsibility for any restriction or ban)",
+            );
+        }
+        log::warn!("batch on instance {name}: safeguards disabled by the caller");
+    }
+    let opts = BatchOptions {
+        safeguards: b.safeguards,
+        delay_ms: b.delay_ms.min(60_000),
+    };
+    match st.manager.start_batch(&name, &b.text, recipients, opts) {
+        Ok(v) => HttpResponse::Accepted().json(&v),
+        Err(e) => e.into(),
+    }
+}
+
+#[web::get("/message/batch/{name}")]
+pub async fn batch_list(req: HttpRequest, name: Path<String>) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, Some(&name));
+    HttpResponse::Ok().json(&st.manager.list_batches(&name))
+}
+
+#[web::get("/message/batch/{name}/{id}")]
+pub async fn batch_get(req: HttpRequest, path: Path<(String, String)>) -> HttpResponse {
+    let st = super::st();
+    let (name, id) = path.into_inner();
+    guard!(req, st, Some(&name));
+    match st.manager.batch_view(&name, &id) {
+        Ok(v) => HttpResponse::Ok().json(&v),
+        Err(e) => e.into(),
+    }
+}
+
+#[web::delete("/message/batch/{name}/{id}")]
+pub async fn batch_cancel(req: HttpRequest, path: Path<(String, String)>) -> HttpResponse {
+    let st = super::st();
+    let (name, id) = path.into_inner();
+    guard!(req, st, Some(&name));
+    match st.manager.cancel_batch(&name, &id) {
+        Ok(v) => HttpResponse::Ok().json(&v),
+        Err(e) => e.into(),
+    }
+}
+
+// Opt-out list is shared across instances: global key only.
+
+#[web::get("/contacts/optout")]
+pub async fn optout_list(req: HttpRequest) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, None);
+    HttpResponse::Ok().json(&st.manager.optout_list())
+}
+
+#[derive(Deserialize)]
+pub struct OptOutAdd {
+    numbers: Vec<String>,
+}
+
+#[web::post("/contacts/optout")]
+pub async fn optout_add(req: HttpRequest, body: Json<OptOutAdd>) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, None);
+    let (added, invalid) = st.manager.optout_add(&body.numbers);
+    HttpResponse::Ok().json(&json!({ "added": added, "invalid": invalid }))
+}
+
+#[web::delete("/contacts/optout/{number}")]
+pub async fn optout_remove(req: HttpRequest, number: Path<String>) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, None);
+    if st.manager.optout_remove(&number) {
+        HttpResponse::Ok().json(&json!({ "removed": true }))
+    } else {
+        error(StatusCode::NOT_FOUND, "number not in opt-out list")
+    }
 }

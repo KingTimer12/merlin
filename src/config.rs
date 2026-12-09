@@ -9,10 +9,19 @@ pub struct Config {
     pub api_key: String,
     pub data_dir: PathBuf,
     pub global_webhook: Option<String>,
+    /// HMAC key signing webhooks that have no key of their own.
+    pub webhook_secret: Option<String>,
     pub workers: usize,
     pub wa_threads: usize,
     /// Empty = derive from asset content hash.
     pub asset_version: String,
+    /// Safeguards applied to batch sending.
+    pub policy: crate::wa::Policy,
+    /// Requests per minute allowed per API key (0 = unlimited) and burst size.
+    pub rate_per_min: u32,
+    pub rate_burst: u32,
+    /// Failed authentications per minute allowed per client address.
+    pub auth_fail_per_min: u32,
 }
 
 impl Config {
@@ -28,6 +37,9 @@ impl Config {
             global_webhook: env::var("MERLIN_WEBHOOK_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
+            webhook_secret: env::var("MERLIN_WEBHOOK_SECRET")
+                .ok()
+                .filter(|s| !s.is_empty()),
             workers: env::var("MERLIN_HTTP_WORKERS")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -37,6 +49,10 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(cpus),
             asset_version: env::var("MERLIN_ASSET_VERSION").unwrap_or_default(),
+            policy: crate::wa::Policy::from_env(),
+            rate_per_min: num("MERLIN_RATE_LIMIT_PER_MIN", 600),
+            rate_burst: num("MERLIN_RATE_BURST", 100),
+            auth_fail_per_min: num("MERLIN_AUTH_FAIL_PER_MIN", 20),
         }
     }
 }
@@ -88,4 +104,11 @@ fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.open(path)?.write_all(content.as_bytes())
+}
+
+fn num(key: &str, default: u32) -> u32 {
+    env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
