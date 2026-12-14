@@ -360,36 +360,52 @@ async fn resolve_checked(url: &reqwest::Url) -> Result<SocketAddr, String> {
     Ok(first)
 }
 
+/// Public unicast only. IPv6 is an allowlist (global unicast `2000::/3`),
+/// so special-use ranges (Teredo, 6to4, NAT64, discard, site-local, …) are
+/// refused by default; 6to4 is judged by the IPv4 it embeds.
 fn is_public(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            !(v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_multicast()
-                || o[0] == 0
-                || (o[0] == 100 && (64..128).contains(&o[1])) // CGNAT
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-                || o[0] >= 240)
-        }
+        IpAddr::V4(v4) => is_public_v4(v4),
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_public(IpAddr::V4(v4));
+                return is_public_v4(v4);
             }
             let s = v6.segments();
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00 // unique local
-                || (s[0] & 0xffc0) == 0xfe80 // link local
-                || (s[0] == 0x64 && s[1] == 0xff9b) // NAT64 can reach IPv4 internals
-                || (s[0] == 0x2001 && s[1] == 0x0db8)) // documentation
+            // Only 2000::/3 is globally routed unicast.
+            if s[0] & 0xe000 != 0x2000 {
+                return false;
+            }
+            // 2001::/23 is IETF special-use (Teredo, benchmarking, ORCHID, …) and
+            // 2001:db8::/32 is documentation. Refuse both.
+            if s[0] == 0x2001 && (s[1] & 0xfe00 == 0 || s[1] == 0x0db8) {
+                return false;
+            }
+            // 2002::/16 (6to4) embeds an IPv4 address in segments 1 and 2.
+            if s[0] == 0x2002 {
+                let [a, b] = [(s[1] >> 8) as u8, s[1] as u8];
+                let [c, d] = [(s[2] >> 8) as u8, s[2] as u8];
+                return is_public_v4(std::net::Ipv4Addr::new(a, b, c, d));
+            }
+            true
         }
     }
+}
+
+fn is_public_v4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    !(v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_multicast()
+        || o[0] == 0
+        || (o[0] == 100 && (64..128).contains(&o[1])) // CGNAT 100.64/10
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol assignments
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99) // 6to4 relay anycast (deprecated)
+        || (o[0] == 198 && (18..20).contains(&o[1])) // benchmarking 198.18/15
+        || o[0] >= 240) // reserved and 255.255.255.255
 }
 
 fn mime_from_name(name: &str) -> Option<&'static str> {
@@ -447,7 +463,28 @@ mod tests {
         ] {
             assert!(!is_public(ip(bad)), "{bad}");
         }
-        for good in ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"] {
+        // Special-use IPv6 that embeds or routes to internal space.
+        for bad in [
+            "2002:7f00:0001::1", // 6to4 wrapping 127.0.0.1
+            "2002:0a00:0001::1", // 6to4 wrapping 10.0.0.1
+            "2001::1",           // Teredo
+            "2001:db8::1",       // documentation
+            "100::1",            // discard
+            "fec0::1",           // site-local
+            "64:ff9b::a00:1",    // NAT64 to 10.0.0.1
+            "::a00:1",           // IPv4-compatible 10.0.0.1
+        ] {
+            assert!(!is_public(ip(bad)), "{bad}");
+        }
+        for bad in ["198.18.0.1", "192.88.99.1"] {
+            assert!(!is_public(ip(bad)), "{bad}");
+        }
+        for good in [
+            "8.8.8.8",
+            "1.1.1.1",
+            "2606:4700:4700::1111",
+            "2002:0808:0808::1",
+        ] {
             assert!(is_public(ip(good)), "{good}");
         }
     }

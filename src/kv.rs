@@ -142,7 +142,7 @@ impl Kv {
     fn compact(&self, g: &mut Inner) -> io::Result<()> {
         let tmp = self.path.with_extension("kv.tmp");
         {
-            let mut w = BufWriter::new(File::create(&tmp)?);
+            let mut w = BufWriter::new(create_private(&tmp)?);
             for (k, v) in &g.map {
                 serde_json::to_writer(
                     &mut w,
@@ -162,12 +162,30 @@ impl Kv {
     }
 }
 
+/// The store holds batch recipients and message text: owner-only, always.
+/// The mode is set at creation, so the file is never readable by others.
+fn private_opts(o: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(o, 0o600);
+    o
+}
+
 fn open_append(path: &Path) -> io::Result<File> {
     let mut o = OpenOptions::new();
-    o.create(true).append(true);
+    private_opts(o.create(true).append(true)).open(path)?;
+    let f = o.open(path)?;
+    // A file created by an older build may be wider than 0600: tighten it.
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(path)
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(f)
+}
+
+fn create_private(path: &Path) -> io::Result<File> {
+    let mut o = OpenOptions::new();
+    private_opts(o.write(true).create(true).truncate(true)).open(path)
 }
 
 #[cfg(test)]
