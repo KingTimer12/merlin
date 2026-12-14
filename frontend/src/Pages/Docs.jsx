@@ -107,6 +107,30 @@ const GROUPS = [
         res: { key: { id: '3EB0A1B2C3D4', remoteJid: '5511999999999@s.whatsapp.net', fromMe: true }, status: 'PENDING' },
       },
       {
+        id: 'send-media', method: 'POST', path: '/message/sendMedia/{instance}', auth: 'instância',
+        desc: 'Envia imagem, vídeo, áudio, nota de voz ou documento. O servidor baixa a URL (só endereços públicos, até 3 redirecionamentos) ou decodifica o base64, e envia ao WhatsApp. Limite de MERLIN_MEDIA_MAX_MB (padrão 64).',
+        params: [
+          ['number', 'string', 'sim', 'Destino.'],
+          ['mediatype', 'string', 'sim', 'image, video, audio, ptt (nota de voz) ou document.'],
+          ['media', 'string', 'sim', 'URL http(s), data URI ou base64.'],
+          ['mimetype', 'string', 'não', 'Detectado pela resposta da URL ou pela extensão se omitido.'],
+          ['caption', 'string', 'não', 'Legenda (imagem, vídeo, documento).'],
+          ['fileName', 'string', 'não', 'Nome do arquivo (documento).'],
+        ],
+        body: { number: '5511999999999', mediatype: 'document', media: 'https://exemplo.com/boleto.pdf', fileName: 'boleto.pdf', caption: 'Seu boleto' },
+        res: { key: { id: '3EB0A1B2C3D4', remoteJid: '5511999999999@s.whatsapp.net', fromMe: true }, status: 'PENDING' },
+      },
+      {
+        id: 'send-audio', method: 'POST', path: '/message/sendWhatsAppAudio/{instance}', auth: 'instância',
+        desc: 'Envia nota de voz. O arquivo precisa ser OGG/Opus: é enviado como está, sem conversão.',
+        params: [
+          ['number', 'string', 'sim', 'Destino.'],
+          ['audio', 'string', 'sim', 'URL http(s), data URI ou base64.'],
+        ],
+        body: { number: '5511999999999', audio: 'https://exemplo.com/recado.ogg' },
+        res: { key: { id: '3EB0A1B2C3D4', remoteJid: '5511999999999@s.whatsapp.net', fromMe: true }, status: 'PENDING' },
+      },
+      {
         id: 'send-contact', method: 'POST', path: '/message/sendContact/{instance}', auth: 'instância',
         desc: 'Envia um ou mais cartões de contato (vCard).',
         params: [

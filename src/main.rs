@@ -92,6 +92,10 @@ fn main() -> std::io::Result<()> {
                     api::send_location,
                     api::send_contact,
                     api::send_reaction,
+                    api::send_media,
+                    api::send_audio,
+                ))
+                .service((
                     api::send_batch,
                     api::batch_list,
                     api::batch_get,

@@ -410,6 +410,127 @@ pub async fn send_location(
     )
 }
 
+/// Read a JSON body larger than the default extractor limit (media can be
+/// base64 inline), capped just above what the media size limit allows.
+async fn big_json<T: serde::de::DeserializeOwned>(
+    payload: &mut web::types::Payload,
+) -> Result<T, HttpResponse> {
+    let cap = crate::wa::media_body_limit();
+    let mut buf = Vec::new();
+    while let Some(chunk) = payload.recv().await {
+        let chunk = chunk.map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+        if buf.len() + chunk.len() > cap {
+            return Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "body too large (raise MERLIN_MEDIA_MAX_MB, or send a URL instead of base64)",
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&buf)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, format!("invalid JSON: {e}")))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendMedia {
+    number: String,
+    mediatype: String,
+    media: String,
+    #[serde(default)]
+    mimetype: Option<String>,
+    #[serde(default)]
+    caption: Option<String>,
+    #[serde(default)]
+    file_name: Option<String>,
+}
+
+/// Logged request: never the media itself (could be megabytes of base64).
+fn media_log(
+    number: &str,
+    kind: &str,
+    media: &str,
+    caption: Option<&str>,
+    file_name: Option<&str>,
+) -> serde_json::Value {
+    let m = media.trim();
+    let shown = if m.starts_with("http://") || m.starts_with("https://") {
+        match m.split_once('?') {
+            Some((base, _)) => format!("{base}?…"),
+            None => m.to_owned(),
+        }
+    } else {
+        format!("<base64, {} chars>", m.len())
+    };
+    json!({ "number": number, "mediatype": kind, "media": shown, "caption": caption, "fileName": file_name })
+}
+
+#[web::post("/message/sendMedia/{name}")]
+pub async fn send_media(
+    req: HttpRequest,
+    name: Path<String>,
+    mut payload: web::types::Payload,
+) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, Some(&name));
+    let b: SendMedia = match big_json(&mut payload).await {
+        Ok(b) => b,
+        Err(res) => return res,
+    };
+    let Some(kind) = crate::wa::MediaKind::parse(&b.mediatype) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "mediatype must be image, video, audio, ptt or document",
+        );
+    };
+    let request = media_log(
+        &b.number,
+        &b.mediatype,
+        &b.media,
+        b.caption.as_deref(),
+        b.file_name.as_deref(),
+    );
+    let spec = crate::wa::MediaSpec {
+        kind,
+        source: b.media,
+        mimetype: b.mimetype,
+        caption: b.caption,
+        file_name: b.file_name,
+    };
+    sent(st.manager.send_media(&name, &b.number, request, spec).await)
+}
+
+#[derive(Deserialize)]
+pub struct SendAudio {
+    number: String,
+    audio: String,
+}
+
+/// Voice note (Evolution `sendWhatsAppAudio`). The audio must be OGG/Opus:
+/// it is sent as is, not transcoded.
+#[web::post("/message/sendWhatsAppAudio/{name}")]
+pub async fn send_audio(
+    req: HttpRequest,
+    name: Path<String>,
+    mut payload: web::types::Payload,
+) -> HttpResponse {
+    let st = super::st();
+    guard!(req, st, Some(&name));
+    let b: SendAudio = match big_json(&mut payload).await {
+        Ok(b) => b,
+        Err(res) => return res,
+    };
+    let request = media_log(&b.number, "ptt", &b.audio, None, None);
+    let spec = crate::wa::MediaSpec {
+        kind: crate::wa::MediaKind::Ptt,
+        source: b.audio,
+        mimetype: None,
+        caption: None,
+        file_name: None,
+    };
+    sent(st.manager.send_media(&name, &b.number, request, spec).await)
+}
+
 #[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContactIn {

@@ -87,7 +87,7 @@ impl Manager {
 
     /// Generic over the send future: monomorphized per message type, so there is
     /// no boxed `dyn Future` allocation per send.
-    async fn send_with<F, Fut, E>(
+    pub(super) async fn send_with<F, Fut, E>(
         &self,
         name: &str,
         to: &str,
@@ -146,7 +146,7 @@ impl Manager {
         res
     }
 
-    fn record(
+    pub(super) fn record(
         &self,
         instance: Arc<str>,
         kind: &'static str,

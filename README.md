@@ -40,6 +40,8 @@ MERLIN_API_KEY=secret cargo run --release
 | POST | `/message/sendList/{name}` | `{number, title, description, buttonText, footerText?, sections:[{title, rows:[{title,description?,rowId}]}]}` |
 | POST | `/message/sendPoll/{name}` | `{number, name, selectableCount?, values:[]}` |
 | POST | `/message/sendLocation/{name}` | `{number, latitude, longitude, name?, address?}` |
+| POST | `/message/sendMedia/{name}` | `{number, mediatype: image\|video\|audio\|ptt\|document, media: URL or base64, mimetype?, caption?, fileName?}` |
+| POST | `/message/sendWhatsAppAudio/{name}` | `{number, audio: URL or base64}` (voice note, OGG/Opus, not transcoded) |
 | POST | `/message/sendContact/{name}` | `{number, contact:[{fullName, phoneNumber, organization?, email?, url?}]}` |
 | POST | `/message/sendReaction/{name}` | `{key:{remoteJid, fromMe, id}, reaction}` |
 | POST | `/message/sendBatch/{name}` | `{consent, text, recipients:[number \| {number, vars}]}` (paced, capped, async) |
@@ -105,3 +107,12 @@ Behind a reverse proxy, list it in `MERLIN_TRUSTED_PROXIES` (addresses or CIDR,
 comma-separated, e.g. `127.0.0.1,10.0.0.0/8`). `X-Forwarded-For` is then read
 right to left, skipping trusted hops; it is ignored for any other peer, so it
 cannot be forged. Without it, every client shares the proxy's address.
+
+## Media
+
+`media` is an `http(s)` URL, a `data:` URI or plain base64. URLs are fetched by
+the server with SSRF guards: only public addresses (the connection is pinned to
+the checked address, redirects re-checked), no more than 3 redirects, 60s
+timeout. Max size `MERLIN_MEDIA_MAX_MB` (64). `MERLIN_MEDIA_ALLOW_PRIVATE=1`
+allows private/local URLs. The log keeps the URL without its query string, and
+never the base64.
