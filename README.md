@@ -33,7 +33,7 @@ MERLIN_IMAGE=<user>/merlin:0.1.0 MERLIN_API_KEY=... docker compose up -d  # publ
 
 Distroless image (~19 MB compressed), non-root, data in the `merlin-data`
 volume (`/data`). Tags `v*` publish amd64 + arm64 to Docker Hub
-(`.github/workflows/publish.yml`; needs the repo variable `DOCKERHUB_USERNAME`
+(`.github/workflows/publish.yml`; needs `DOCKERHUB_USERNAME` (repo variable or secret)
 and the secret `DOCKERHUB_TOKEN`).
 
 ## API (header `apikey`: global key or the instance token)
