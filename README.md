@@ -24,17 +24,48 @@ MERLIN_API_KEY=secret cargo run --release
 | `MERLIN_WEBHOOK_URL` | global webhook (optional) |
 | `MERLIN_HTTP_WORKERS` / `MERLIN_WA_THREADS` | CPU count |
 
-## Docker
+## Using Docker
+
+Run the published image:
+
+```sh
+docker run -d --name merlin \
+  -p 8080:8080 \
+  -e MERLIN_API_KEY="$(openssl rand -hex 16)" \
+  -v merlin-data:/data \
+  kingtimer12/merlin:latest
+```
+
+`MERLIN_API_KEY` must be at least 16 characters. Save it: it is the dashboard
+password and the `apikey` header value.
+
+Check that it works:
+
+```sh
+docker ps --filter name=merlin             # STATUS should be "Up"
+docker logs merlin                         # startup lines, no errors
+curl -i http://localhost:8080/login        # 200 OK
+curl -i http://localhost:8080/merlin/metrics                   # 401 without a key
+curl -i -H "apikey: <your key>" http://localhost:8080/merlin/metrics   # 200
+```
+
+Then open <http://localhost:8080>. Instance sessions and batches live in the
+`merlin-data` volume, so they survive `docker rm` and image upgrades. To
+upgrade: `docker pull kingtimer12/merlin:latest`, then `docker rm -f merlin` and run again.
+
+With Compose (from a clone of this repo):
 
 ```sh
 MERLIN_API_KEY=$(openssl rand -hex 16) docker compose up -d   # builds merlin:local
-MERLIN_IMAGE=<user>/merlin:0.1.0 MERLIN_API_KEY=... docker compose up -d  # published image
+MERLIN_IMAGE=kingtimer12/merlin:0.1.0 MERLIN_API_KEY=... docker compose up -d  # published image
 ```
 
-Distroless image (~19 MB compressed), non-root, data in the `merlin-data`
-volume (`/data`). Tags `v*` publish amd64 + arm64 to Docker Hub
-(`.github/workflows/publish.yml`; needs `DOCKERHUB_USERNAME` (repo variable or secret)
-and the secret `DOCKERHUB_TOKEN`).
+Behind a reverse proxy, also set `MERLIN_TRUSTED_PROXIES` to the proxy address
+so login lockout and rate limits see the real client IP.
+
+Distroless image (~19 MB compressed), non-root, amd64 and arm64. Tags `v*`
+publish to Docker Hub (`.github/workflows/publish.yml`; needs `DOCKERHUB_USERNAME`
+(repo variable or secret) and the secret `DOCKERHUB_TOKEN`).
 
 ## API (header `apikey`: global key or the instance token)
 
