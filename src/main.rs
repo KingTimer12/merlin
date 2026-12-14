@@ -69,6 +69,7 @@ fn main() -> std::io::Result<()> {
         assets,
         limiter: http::limiter::Limiter::new(cfg.rate_per_min, cfg.rate_burst),
         auth_fail: http::limiter::Limiter::new(cfg.auth_fail_per_min, 10),
+        trusted_proxies: cfg.trusted_proxies.clone(),
     });
 
     log::info!("merlin listening on {}", cfg.bind);

@@ -22,6 +22,8 @@ pub struct Config {
     pub rate_burst: u32,
     /// Failed authentications per minute allowed per client address.
     pub auth_fail_per_min: u32,
+    /// Reverse proxies allowed to set `X-Forwarded-For`.
+    pub trusted_proxies: Vec<crate::http::proxy::Cidr>,
 }
 
 impl Config {
@@ -53,6 +55,7 @@ impl Config {
             rate_per_min: num("MERLIN_RATE_LIMIT_PER_MIN", 600),
             rate_burst: num("MERLIN_RATE_BURST", 100),
             auth_fail_per_min: num("MERLIN_AUTH_FAIL_PER_MIN", 20),
+            trusted_proxies: trusted_proxies_from_env(),
         }
     }
 }
@@ -115,6 +118,21 @@ fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     opts.open(path)?.write_all(content.as_bytes())
+}
+
+fn trusted_proxies_from_env() -> Vec<crate::http::proxy::Cidr> {
+    let raw = env::var("MERLIN_TRUSTED_PROXIES").unwrap_or_default();
+    match crate::http::proxy::parse_list(&raw) {
+        Ok(list) => list,
+        Err(bad) => {
+            eprintln!(
+                "error: MERLIN_TRUSTED_PROXIES has invalid entries: {}\n\
+                 Use addresses or CIDR ranges, comma-separated, e.g.: 127.0.0.1,10.0.0.0/8",
+                bad.join(", ")
+            );
+            std::process::exit(1);
+        }
+    }
 }
 
 fn num(key: &str, default: u32) -> u32 {

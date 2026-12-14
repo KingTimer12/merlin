@@ -241,7 +241,8 @@ export default function Docs({ authed }) {
             <p className="muted" style={{ fontSize: 14 }}>Erros seguem o formato <code>{'{ status, error, response: { message: [...] } }'}</code>: 401 sem chave válida, 404 instância inexistente, 400 instância desconectada ou corpo inválido, 429 limite de requisições.</p>
             <h3 style={{ marginTop: 20 }}>Limites de requisição</h3>
             <p>Cada chave tem seu próprio balde: a chave global e cada token de instância. Padrão de <code>600</code> req/min com rajada de <code>100</code> (<code>MERLIN_RATE_LIMIT_PER_MIN</code>, <code>MERLIN_RATE_BURST</code>; <code>0</code> desliga). Ao estourar, a resposta é <code>429</code> com o header <code>Retry-After</code> em segundos.</p>
-            <p>Tentativas com chave errada também são limitadas por endereço (<code>MERLIN_AUTH_FAIL_PER_MIN</code>, padrão 20, rajada de 10). Depois disso o endereço é bloqueado e recebe 429 até o balde encher, mesmo se enviar a chave certa. Atrás de proxy reverso o endereço visto é o do proxy.</p>
+            <p>Tentativas com chave errada também são limitadas por endereço (<code>MERLIN_AUTH_FAIL_PER_MIN</code>, padrão 20, rajada de 10). Depois disso o endereço é bloqueado e recebe 429 até o balde encher, mesmo se enviar a chave certa.</p>
+            <p>Atrás de proxy reverso, liste-o em <code>MERLIN_TRUSTED_PROXIES</code> (IPs ou CIDR separados por vírgula, ex.: <code>127.0.0.1,10.0.0.0/8</code>). Só então o <code>X-Forwarded-For</code> é lido; de qualquer outra origem ele é ignorado e não pode ser forjado. Sem isso, todos os clientes compartilham o endereço do proxy.</p>
           </section>
 
           <section id="rapido" className="card endpoint">

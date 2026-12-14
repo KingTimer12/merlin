@@ -2,6 +2,7 @@ pub mod api;
 pub mod dashboard;
 pub mod inertia;
 pub mod limiter;
+pub mod proxy;
 
 use crate::wa::WaError;
 use ntex::http::StatusCode;
@@ -21,6 +22,8 @@ pub struct AppState {
     pub limiter: limiter::Limiter,
     /// Failed authentications per client address (brute-force brake).
     pub auth_fail: limiter::Limiter,
+    /// Reverse proxies whose `X-Forwarded-For` is believed.
+    pub trusted_proxies: Vec<proxy::Cidr>,
 }
 
 static STATE: std::sync::OnceLock<AppState> = std::sync::OnceLock::new();
@@ -89,10 +92,21 @@ pub fn identify(req: &HttpRequest, st: &AppState, instance: Option<&str>) -> Opt
         .then(|| Identity::Instance(inst.name().clone()))
 }
 
+/// Address the brute-force lockout is keyed on. Behind a reverse proxy, set
+/// `MERLIN_TRUSTED_PROXIES` or every client shares the proxy's address.
 fn client_ip(req: &HttpRequest) -> String {
-    // Behind a reverse proxy this is the proxy's address.
-    req.peer_addr()
-        .map_or_else(|| "unknown".into(), |a| a.ip().to_string())
+    let Some(peer) = req.peer_addr() else {
+        return "unknown".into();
+    };
+    let st = st();
+    if st.trusted_proxies.is_empty() {
+        return peer.ip().to_string();
+    }
+    let forwarded = req
+        .headers()
+        .get_all("x-forwarded-for")
+        .filter_map(|v| v.to_str().ok());
+    proxy::client_ip(peer.ip(), forwarded, &st.trusted_proxies).to_string()
 }
 
 fn too_many(retry_after_secs: u64, what: &str) -> HttpResponse {

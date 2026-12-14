@@ -99,5 +99,9 @@ Token bucket per API key (the global key, and each instance token):
 `MERLIN_RATE_LIMIT_PER_MIN` (600, `0` = off) and `MERLIN_RATE_BURST` (100).
 Over the limit: `429` + `Retry-After`. Failed authentications are limited per
 client address (`MERLIN_AUTH_FAIL_PER_MIN`, 20, burst 10); a locked-out
-address gets `429` even with the right key. Behind a reverse proxy the address
-is the proxy's.
+address gets `429` even with the right key.
+
+Behind a reverse proxy, list it in `MERLIN_TRUSTED_PROXIES` (addresses or CIDR,
+comma-separated, e.g. `127.0.0.1,10.0.0.0/8`). `X-Forwarded-For` is then read
+right to left, skipping trusted hops; it is ignored for any other peer, so it
+cannot be forged. Without it, every client shares the proxy's address.
