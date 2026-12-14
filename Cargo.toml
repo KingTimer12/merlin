@@ -28,4 +28,5 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system"] 
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+strip = true
 opt-level = 3

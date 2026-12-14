@@ -24,6 +24,18 @@ MERLIN_API_KEY=secret cargo run --release
 | `MERLIN_WEBHOOK_URL` | global webhook (optional) |
 | `MERLIN_HTTP_WORKERS` / `MERLIN_WA_THREADS` | CPU count |
 
+## Docker
+
+```sh
+MERLIN_API_KEY=$(openssl rand -hex 16) docker compose up -d   # builds merlin:local
+MERLIN_IMAGE=<user>/merlin:0.1.0 MERLIN_API_KEY=... docker compose up -d  # published image
+```
+
+Distroless image (~19 MB compressed), non-root, data in the `merlin-data`
+volume (`/data`). Tags `v*` publish amd64 + arm64 to Docker Hub
+(`.github/workflows/publish.yml`; needs the repo variable `DOCKERHUB_USERNAME`
+and the secret `DOCKERHUB_TOKEN`).
+
 ## API (header `apikey`: global key or the instance token)
 
 | method | route | body |

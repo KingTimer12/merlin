@@ -1,0 +1,18 @@
+# Run: MERLIN_API_KEY=$(openssl rand -hex 16) docker compose up -d
+# Use a published image instead of building: MERLIN_IMAGE=<user>/merlin:0.1.0
+services:
+  merlin:
+    image: ${MERLIN_IMAGE:-merlin:local}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${MERLIN_PORT:-8080}:8080"
+    environment:
+      MERLIN_API_KEY: ${MERLIN_API_KEY:?set MERLIN_API_KEY (at least 16 chars)}
+      MERLIN_WEBHOOK_URL: ${MERLIN_WEBHOOK_URL:-}
+      MERLIN_WEBHOOK_SECRET: ${MERLIN_WEBHOOK_SECRET:-}
+      MERLIN_TRUSTED_PROXIES: ${MERLIN_TRUSTED_PROXIES:-}
+    volumes:
+      - merlin-data:/data
+volumes:
+  merlin-data:
