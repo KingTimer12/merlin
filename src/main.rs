@@ -8,6 +8,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod config;
 mod http;
+mod kv;
 mod telemetry;
 mod wa;
 mod webhook;

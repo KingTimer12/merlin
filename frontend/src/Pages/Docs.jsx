@@ -150,7 +150,7 @@ const GROUPS = [
         desc: 'Estado do lote e resultado de cada destinatário (pending, sent, failed, skipped). Status: running, waiting (limite ou pausa, retoma sozinho), completed, cancelled, halted (parou por segurança; veja reason).',
         res: { id: 'b1c2…', status: 'halted', reason: 'daily limit reached (30 messages per 24h)', counts: { total: 50, pending: 20, sent: 30, failed: 0, skipped: 0 }, recipients: ['…'] },
       },
-      { id: 'batch-list', method: 'GET', path: '/message/batch/{instance}', auth: 'instância', desc: 'Lotes recentes da instância, sem a lista de destinatários. Ficam em memória: um reinício apaga o histórico e não retoma lotes pendentes.', res: [{ id: 'b1c2…', status: 'completed', counts: { total: 2, sent: 2 } }] },
+      { id: 'batch-list', method: 'GET', path: '/message/batch/{instance}', auth: 'instância', desc: 'Lotes recentes da instância, sem a lista de destinatários. O progresso fica salvo em disco: após um reinício, lotes pendentes retomam quando a instância reconecta, e o envio interrompido no meio vira falha (nunca é reenviado, para não duplicar).', res: [{ id: 'b1c2…', status: 'completed', counts: { total: 2, sent: 2 } }] },
       { id: 'batch-cancel', method: 'DELETE', path: '/message/batch/{instance}/{id}', auth: 'instância', desc: 'Cancela o lote. O que já foi enviado não é desfeito; o restante vira skipped.', res: { id: 'b1c2…', status: 'running' } },
     ],
   },

@@ -1,15 +1,19 @@
 //! Batch sending with built-in safeguards. A batch is a background job on the
 //! WA runtime that sends one message per recipient, paced and capped by the
 //! [`Policy`], skipping opted-out numbers and halting on repeated failures.
-//! Jobs live in memory: a restart drops queued batches (it never resumes or
-//! re-sends on its own).
+//! Progress is saved to the key-value store after every step. On restart,
+//! unfinished batches resume once their instance reconnects; a recipient that
+//! was mid-send when the process died is marked failed, never re-sent, so a
+//! crash cannot cause a duplicate message.
 
 use super::instance::ConnState;
 use super::safety::{DAY_MS, HOUR_MS, normalize_number, render};
 use super::{Manager, WaError};
+use crate::kv::Kv;
 use crate::webhook::now_ms;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +23,10 @@ const MAX_TEXT: usize = 4096;
 const KEEP_BATCHES: usize = 50;
 /// Hard ceiling when safeguards are off: bounds memory, not behaviour.
 const UNSAFE_MAX_BATCH: usize = 5_000;
+/// How long a restored batch waits for its instance to reconnect.
+const RESUME_WAIT_MS: u64 = 5 * 60_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BatchStatus {
     Running,
@@ -38,7 +44,7 @@ impl BatchStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecipientStatus {
     Pending,
@@ -56,6 +62,7 @@ pub struct Recipient {
     pub status: RecipientStatus,
     pub detail: Option<String>,
     pub message_id: Option<String>,
+    pub sent_at: Option<u64>,
 }
 
 struct State {
@@ -76,6 +83,43 @@ pub struct Batch {
     /// Fixed pause between messages when safeguards are off.
     delay_ms: u64,
     state: Mutex<State>,
+    store: Option<Arc<Kv>>,
+}
+
+/// On-disk form of a batch header (`batch/<id>`).
+#[derive(Serialize, Deserialize)]
+struct MetaRow {
+    id: String,
+    instance: String,
+    created_at: u64,
+    safeguards: bool,
+    delay_ms: u64,
+    status: BatchStatus,
+    reason: Option<String>,
+    finished_at: Option<u64>,
+}
+
+/// On-disk form of one recipient (`batch/<id>/r/<index>`); keeps the text so
+/// a resumed batch sends exactly what was rendered.
+#[derive(Serialize, Deserialize)]
+struct RecRow {
+    number: String,
+    text: String,
+    status: RecipientStatus,
+    detail: Option<String>,
+    message_id: Option<String>,
+    #[serde(default)]
+    sent_at: Option<u64>,
+}
+
+fn meta_key(id: &str) -> String {
+    format!("batch/{id}")
+}
+fn rec_key(id: &str, i: usize) -> String {
+    format!("batch/{id}/r/{i:06}")
+}
+fn inflight_key(id: &str) -> String {
+    format!("batch/{id}/inflight")
 }
 
 #[derive(Serialize, Default)]
@@ -141,6 +185,54 @@ pub struct SkippedInput {
 }
 
 impl Batch {
+    fn persist(&self, key: String, value: serde_json::Value) {
+        if let Some(kv) = &self.store
+            && let Err(e) = kv.set(&key, value)
+        {
+            log::warn!("batch {}: could not save progress: {e}", self.id);
+        }
+    }
+
+    fn save_meta(&self, st: &State) {
+        let row = MetaRow {
+            id: self.id.clone(),
+            instance: self.instance.to_string(),
+            created_at: self.created_at,
+            safeguards: self.safeguards,
+            delay_ms: self.delay_ms,
+            status: st.status,
+            reason: st.reason.clone(),
+            finished_at: st.finished_at,
+        };
+        self.persist(meta_key(&self.id), json!(row));
+    }
+
+    fn save_rec(&self, i: usize, r: &Recipient) {
+        let row = RecRow {
+            number: r.number.clone(),
+            text: r.text.clone(),
+            status: r.status,
+            detail: r.detail.clone(),
+            message_id: r.message_id.clone(),
+            sent_at: r.sent_at,
+        };
+        self.persist(rec_key(&self.id, i), json!(row));
+    }
+
+    /// Save the whole batch (header + every recipient).
+    fn save_all(&self) {
+        let st = self.state.lock();
+        self.save_meta(&st);
+        for (i, r) in st.recipients.iter().enumerate() {
+            self.save_rec(i, r);
+        }
+    }
+
+    /// Mark recipient `i` as being sent. Cleared by [`Batch::mark`].
+    fn begin_send(&self, i: usize) {
+        self.persist(inflight_key(&self.id), json!(i));
+    }
+
     fn view(&self, with_recipients: bool) -> BatchView {
         let st = self.state.lock();
         let mut counts = Counts {
@@ -178,16 +270,20 @@ impl Batch {
 
     fn set_status(&self, status: BatchStatus, reason: Option<&str>) {
         let mut st = self.state.lock();
+        if st.status == status && st.reason.as_deref() == reason {
+            return;
+        }
         st.status = status;
         st.reason = reason.map(str::to_owned);
+        self.save_meta(&st);
     }
 
-    fn work_at(&self, i: usize) -> (String, String) {
+    /// Number and text of recipient `i`, or `None` if it is already done
+    /// (a resumed batch skips what it finished before the restart).
+    fn work_at(&self, i: usize) -> Option<(String, String)> {
         let st = self.state.lock();
-        (
-            st.recipients[i].number.clone(),
-            st.recipients[i].text.clone(),
-        )
+        let r = &st.recipients[i];
+        (r.status == RecipientStatus::Pending).then(|| (r.number.clone(), r.text.clone()))
     }
 
     fn mark(&self, i: usize, status: RecipientStatus, detail: Option<String>, id: Option<String>) {
@@ -196,6 +292,11 @@ impl Batch {
         r.status = status;
         r.detail = detail;
         r.message_id = id;
+        r.sent_at = (status == RecipientStatus::Sent).then(now_ms);
+        self.save_rec(i, &st.recipients[i]);
+        if let Some(kv) = &self.store {
+            let _ = kv.delete(&inflight_key(&self.id));
+        }
     }
 
     fn finish(&self, status: BatchStatus, reason: Option<String>) {
@@ -213,6 +314,14 @@ impl Batch {
         st.status = status;
         st.reason = reason;
         st.finished_at = Some(now_ms());
+        if self.store.is_some() {
+            for (i, r) in st.recipients.iter().enumerate() {
+                if r.detail.as_deref() == Some("cancelled") {
+                    self.save_rec(i, r);
+                }
+            }
+            self.save_meta(&st);
+        }
     }
 
     /// Sleep in short slices so a cancel takes effect quickly.
@@ -298,6 +407,7 @@ impl Manager {
                 status: RecipientStatus::Pending,
                 detail: None,
                 message_id: None,
+                sent_at: None,
             });
         }
         if recipients.is_empty() {
@@ -345,8 +455,10 @@ impl Manager {
                 recipients,
                 finished_at: None,
             }),
+            store: self.inner.kv.clone(),
         });
         self.prune_batches();
+        batch.save_all();
         self.inner.batches.insert(batch.id.clone(), batch.clone());
         let started = Started {
             batch: batch.view(false),
@@ -373,6 +485,10 @@ impl Manager {
             .map(|b| b.id.clone());
         if let Some(id) = oldest {
             batches.remove(&id);
+            if let Some(kv) = &self.inner.kv {
+                let _ = kv.delete_prefix(&format!("batch/{id}/"));
+                let _ = kv.delete(&meta_key(&id));
+            }
         }
     }
 
@@ -426,7 +542,12 @@ impl Manager {
         let (mut sent_run, mut fails) = (0u32, 0u32);
 
         for i in 0..n {
-            let (number, text) = batch.work_at(i);
+            if batch.cancelled() {
+                return batch.finish(BatchStatus::Cancelled, None);
+            }
+            let Some((number, text)) = batch.work_at(i) else {
+                continue;
+            };
             if batch.cancelled() {
                 return batch.finish(BatchStatus::Cancelled, None);
             }
@@ -494,6 +615,7 @@ impl Manager {
                 batch.set_status(BatchStatus::Running, None);
             }
 
+            batch.begin_send(i);
             match self.send_text(&batch.instance, &number, text).await {
                 Ok(v) => {
                     let id = v["key"]["id"].as_str().map(str::to_owned);
@@ -516,6 +638,140 @@ impl Manager {
             }
         }
         batch.finish(BatchStatus::Completed, None);
+    }
+
+    /// Load saved batches. Unfinished ones resume once their instance is
+    /// connected (waiting up to [`RESUME_WAIT_MS`]). Batch sends from the last
+    /// 24h are replayed into each instance's send window, so the hourly and
+    /// daily caps still count them after a restart.
+    pub(super) fn restore_batches(&self) {
+        let Some(kv) = self.inner.kv.clone() else {
+            return;
+        };
+        let entries = kv.scan("batch/");
+        let mut resumed = 0;
+        let mut sent: HashMap<String, Vec<u64>> = HashMap::new();
+        let since = now_ms().saturating_sub(DAY_MS);
+        for (key, value) in &entries {
+            let id = &key["batch/".len()..];
+            if id.contains('/') {
+                continue; // recipient or inflight row
+            }
+            let Ok(meta) = serde_json::from_value::<MetaRow>(value.clone()) else {
+                continue;
+            };
+            let prefix = format!("batch/{id}/r/");
+            let recipients: Vec<Recipient> = entries
+                .iter()
+                .filter(|(k, _)| k.starts_with(&prefix))
+                .filter_map(|(_, v)| serde_json::from_value::<RecRow>(v.clone()).ok())
+                .map(|r| Recipient {
+                    number: r.number,
+                    text: r.text,
+                    status: r.status,
+                    detail: r.detail,
+                    message_id: r.message_id,
+                    sent_at: r.sent_at,
+                })
+                .collect();
+            for r in &recipients {
+                if let Some(t) = r.sent_at.filter(|&t| t >= since) {
+                    sent.entry(meta.instance.clone()).or_default().push(t);
+                }
+            }
+            let batch = Arc::new(Batch {
+                id: meta.id,
+                instance: meta.instance.into(),
+                created_at: meta.created_at,
+                cancel: AtomicBool::new(false),
+                safeguards: meta.safeguards,
+                delay_ms: meta.delay_ms,
+                state: Mutex::new(State {
+                    status: meta.status,
+                    reason: meta.reason,
+                    recipients,
+                    finished_at: meta.finished_at,
+                }),
+                store: Some(kv.clone()),
+            });
+            // The send in flight at crash time may or may not have gone out.
+            if let Some(i) = kv.get(&inflight_key(&batch.id)).and_then(|v| v.as_u64()) {
+                let i = i as usize;
+                let pending = batch
+                    .state
+                    .lock()
+                    .recipients
+                    .get(i)
+                    .is_some_and(|r| r.status == RecipientStatus::Pending);
+                if pending {
+                    batch.mark(
+                        i,
+                        RecipientStatus::Failed,
+                        Some("interrupted by a restart during send; not retried to avoid a duplicate".into()),
+                        None,
+                    );
+                }
+            }
+            let nothing_left = !batch
+                .state
+                .lock()
+                .recipients
+                .iter()
+                .any(|r| r.status == RecipientStatus::Pending);
+            if batch.status().active() && nothing_left {
+                batch.finish(BatchStatus::Completed, None);
+            } else if batch.status().active() {
+                batch.set_status(
+                    BatchStatus::Waiting,
+                    Some("resuming after restart; waiting for the instance to connect"),
+                );
+                let this = self.clone();
+                let b = batch.clone();
+                self.inner
+                    .rt
+                    .spawn(async move { this.resume_batch(b).await });
+                resumed += 1;
+            }
+            self.inner.batches.insert(batch.id.clone(), batch);
+        }
+        for (name, mut times) in sent {
+            if let Ok(inst) = self.get(&name) {
+                times.sort_unstable();
+                for t in times {
+                    inst.window.note(t);
+                }
+            }
+        }
+        if !self.inner.batches.is_empty() {
+            log::info!(
+                "restored {} batch(es), {resumed} resuming",
+                self.inner.batches.len()
+            );
+        }
+    }
+
+    async fn resume_batch(self, batch: Arc<Batch>) {
+        let deadline = Instant::now() + Duration::from_millis(RESUME_WAIT_MS);
+        loop {
+            let open = self
+                .get(&batch.instance)
+                .is_ok_and(|i| i.state() == ConnState::Open);
+            if open {
+                return self.run_batch(batch).await;
+            }
+            if self.get(&batch.instance).is_err() {
+                return batch.finish(BatchStatus::Halted, Some("instance deleted".into()));
+            }
+            if Instant::now() >= deadline {
+                return batch.finish(
+                    BatchStatus::Halted,
+                    Some("instance did not reconnect after restart".into()),
+                );
+            }
+            if !batch.nap(2_000).await {
+                return batch.finish(BatchStatus::Cancelled, None);
+            }
+        }
     }
 
     // ----- opt-out list -----
@@ -782,6 +1038,54 @@ mod tests {
             m.start_batch("a", "hi", vec![rcpt("5511900000002")], opts),
             Err(WaError::NotConnected)
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn restored_batch_resumes_without_resending() {
+        let m = manager(fast());
+        let inst = m.create("a".into(), None, None, None, None).await.unwrap();
+        let kv = m.inner.kv.clone().unwrap();
+        let now = now_ms();
+        kv.set(
+            "batch/b1",
+            json!({"id": "b1", "instance": "a", "created_at": now, "safeguards": false,
+                   "delay_ms": 0, "status": "running", "reason": null, "finished_at": null}),
+        )
+        .unwrap();
+        let row = |n: &str, st: &str, at: Option<u64>| {
+            json!({"number": n, "text": "hi", "status": st, "detail": null,
+                   "message_id": null, "sent_at": at})
+        };
+        kv.set("batch/b1/r/000000", row("5511900000001", "sent", Some(now)))
+            .unwrap();
+        kv.set("batch/b1/r/000001", row("5511900000002", "pending", None))
+            .unwrap();
+        kv.set("batch/b1/r/000002", row("5511900000003", "pending", None))
+            .unwrap();
+        kv.set("batch/b1/inflight", json!(1)).unwrap();
+
+        m.restore_batches();
+        assert_eq!(inst.window.count_since(now - 1), 1, "send window rebuilt");
+        let v = m.batch_view("a", "b1").unwrap();
+        assert_eq!(v.status, BatchStatus::Waiting);
+        let r = v.recipients.unwrap();
+        assert_eq!(
+            r[1].status,
+            RecipientStatus::Failed,
+            "in-flight send not retried"
+        );
+        assert!(kv.get("batch/b1/inflight").is_none());
+
+        inst.set_state(ConnState::Open); // no client: the remaining send fails
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        let v = m.batch_view("a", "b1").unwrap();
+        assert_eq!(v.status, BatchStatus::Completed);
+        assert_eq!(
+            (v.counts.sent, v.counts.failed, v.counts.pending),
+            (1, 2, 0)
+        );
+        let saved: MetaRow = serde_json::from_value(kv.get("batch/b1").unwrap()).unwrap();
+        assert_eq!(saved.status, BatchStatus::Completed);
     }
 
     #[tokio::test(flavor = "multi_thread")]

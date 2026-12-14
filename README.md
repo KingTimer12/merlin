@@ -69,7 +69,11 @@ report or block them, so only message people who opted in.
   "parar", "sair", "stop", "cancelar" or "descadastrar"; they are skipped.
 - `consent: true` is required, `{{var}}` templates are validated up front
   (a missing value rejects the whole batch instead of sending a raw placeholder).
-- Batches live in memory; a restart drops them and never re-sends.
+- Progress is saved to `data/merlin.kv` (a small append-only key-value log).
+  After a restart, unfinished batches resume once the instance reconnects
+  (halted if it does not within 5 min). The recipient being sent when the
+  process died is marked failed, never re-sent, so a crash cannot duplicate a
+  message. Batch sends from the last 24h still count toward the caps.
 - The safeguards can be turned off per batch (`"safeguards": false` plus
   `"acknowledgeRisk": true`, or the switch on the dashboard's Lotes page). They
   are on by default. Opt-outs are still honoured with them off.

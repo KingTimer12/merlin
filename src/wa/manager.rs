@@ -33,6 +33,9 @@ pub(super) struct ManagerInner {
     pub(super) policy: Policy,
     pub(super) optout: OptOut,
     pub(super) batches: DashMap<String, Arc<Batch>>,
+    /// Batch progress on disk, so a restart can resume. `None` if the store
+    /// could not be opened (batches then live in memory only).
+    pub(super) kv: Option<Arc<crate::kv::Kv>>,
 }
 
 impl Manager {
@@ -47,6 +50,13 @@ impl Manager {
     ) -> Self {
         std::fs::create_dir_all(data_dir.join("sessions")).expect("create data dir");
         let optout = OptOut::load(data_dir.join("optout.json"));
+        let kv = match crate::kv::Kv::open(data_dir.join("merlin.kv")) {
+            Ok(kv) => Some(Arc::new(kv)),
+            Err(e) => {
+                log::error!("batch store unavailable, batches won't survive a restart: {e}");
+                None
+            }
+        };
         Self {
             inner: Arc::new(ManagerInner {
                 instances: DashMap::new(),
@@ -62,6 +72,7 @@ impl Manager {
                 policy,
                 optout,
                 batches: DashMap::new(),
+                kv,
             }),
         }
     }
@@ -98,6 +109,7 @@ impl Manager {
             }
         }
         log::info!("restored {} instance(s)", self.inner.instances.len());
+        self.restore_batches();
     }
 
     fn insert(&self, meta: InstanceMeta) -> Arc<Instance> {
